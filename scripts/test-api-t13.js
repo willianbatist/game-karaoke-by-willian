@@ -18,7 +18,7 @@ const FAKE_WORKER_PATH = path.join(ROOT_DIR, "scripts", "fake-worker.js");
 
 test("Fluxo completo REST + SSE + Range + PATCH + Health funciona de ponta a ponta", async (t) => {
   const tempCache = fs.mkdtempSync(path.join(os.tmpdir(), "karaoke-api-t13-"));
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache });
   const supervisor = createProcessSupervisor({

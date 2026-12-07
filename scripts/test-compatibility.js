@@ -272,7 +272,7 @@ test("applyPostAnalysisToSong persiste compatibility e sync_quality no manifest.
     assert.equal(updatedManifest.lyrics.type, "synced");
     assert.ok(updatedManifest.user);
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -404,6 +404,6 @@ test("Rotas HTTP: POST /api/prepare (pré-análise) e PATCH /api/songs/:id (reca
     assert.ok(patched.manifest.compatibility.reasons.includes("Letra sem sincronização"));
   } finally {
     server.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

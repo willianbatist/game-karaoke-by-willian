@@ -79,7 +79,7 @@ test("selectBestCandidate desempata duração igual priorizando letra sincroniza
 
 test("fetchAndSaveLyrics usa fallback `q`, salva lyrics.json e não toca em manifest.json", async (t) => {
   const tempCache = fs.mkdtempSync(path.join(os.tmpdir(), "karaoke-t13-"));
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache });
   const calledUrls = [];
@@ -129,7 +129,7 @@ test("fetchAndSaveLyrics usa fallback `q`, salva lyrics.json e não toca em mani
 
 test("fetchAndSaveLyrics degrada graciosamente se LRCLIB falhar ou der timeout", async (t) => {
   const tempCache = fs.mkdtempSync(path.join(os.tmpdir(), "karaoke-t13-err-"));
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache });
   const failingFetch = async () => {

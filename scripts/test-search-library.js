@@ -137,7 +137,7 @@ async function run() {
     console.log("OK: Todos os testes da T4.1 (Busca e Biblioteca) passaram!");
   } finally {
     if (server) server.close();
-    fs.rmSync(tmpCache, { recursive: true, force: true });
+    fs.rmSync(tmpCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

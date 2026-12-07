@@ -107,6 +107,21 @@ def update_default_config(model_name: str) -> None:
     print(f"Configuração atualizada em {DEFAULT_CONFIG_FILE}: separation_model = {model_name}")
 
 
+def register_worker_package(venv_python: Path) -> None:
+    """Grava karaoke_worker.pth no site-packages do venv para que
+    `python -m karaoke_worker` funcione com qualquer pasta atual (o backend usa a raiz do repo)."""
+    result = subprocess.run(
+        [str(venv_python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        sys.exit("\nFalha ao localizar o site-packages do venv.")
+    pth_file = Path(result.stdout.strip()) / "karaoke_worker.pth"
+    pth_file.write_text(str(WORKER_DIR) + "\n", encoding="utf-8")
+    print(f"\n==> Pacote karaoke_worker registrado no venv ({pth_file})")
+
+
 def download_and_validate_model(venv_python: Path, model_name: str) -> None:
     """Usa o audio-separator dentro do venv para baixar e validar o modelo escolhido."""
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -201,6 +216,7 @@ def main() -> None:
         f"Instalando dependências do perfil '{profile}' ({profile_req.name})",
     )
 
+    register_worker_package(venv_python)
     update_default_config(args.model)
 
     if not args.skip_model:

@@ -288,6 +288,7 @@ Passos (T5.0):
 2. Copiar do WSL os dados ignorados pelo Git (`backend/cache`, `backend/data`, `worker/models`) com `robocopy \\wsl.localhost\Ubuntu\home\will\dev\game-karaoke-by-willian\backend\cache C:\dev\game-karaoke-by-willian\backend\cache /E`.
 3. Trazer o MicParaCaixa para dentro do repositório, em `native/Karaoke.Native/` (o protótipo original pode ficar no OneDrive como referência).
 4. Instalar no Windows (só na máquina de desenvolvimento): Node 20+ LTS, Python 3.12, .NET SDK 10, Git, e criar o venv de dev do worker com `py -3.12 worker\setup\install.py --accelerator cpu`. Colocar ffmpeg/yt-dlp no PATH ou rodar `npm run build:portable` uma vez (os binários baixados podem ser apontados via `KARAOKE_*`).
+   * **Antivírus que inspeciona HTTPS (ex.: Kaspersky):** ele assina as conexões com uma raiz própria que o Windows confia, mas o `pip` antigo (23.x, que vem com o Python 3.12.0) usa só a lista `certifi` e falha com `CERTIFICATE_VERIFY_FAILED ... self-signed certificate in certificate chain`. Solução: atualizar o `pip` do venv para ≥ 24.2 (que usa o repositório de certificados do Windows via `truststore`). Para o primeiro `pip install --upgrade pip`, passar `--cert` com um PEM das raízes confiáveis do Windows exportadas de `Cert:\LocalMachine\Root`. **Nunca** usar `--trusted-host` (desliga a verificação). O `build-portable.ps1` deve garantir `pip >= 24.2` no venv de build antes de instalar qualquer pacote.
 5. Rodar `npm test` e `npm start` no Windows e validar o fluxo completo antes de começar a T5.1.
 6. Abrir a sessão do Claude Code em `C:\dev\game-karaoke-by-willian`: edição, testes, `dotnet` e PyInstaller rodam nativamente.
 
@@ -298,11 +299,20 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
 ## 8. Tarefas
 
 ### `T5.0` — Migrar o ambiente de desenvolvimento para Windows
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[~] EM ANDAMENTO`
 * **Arquivos:** nenhum de código; `README.md` (seção "Desenvolvimento no Windows").
 * **Detalhes de Implementação:** §7.
 * **Critérios de Aceitação:** em `C:\dev\game-karaoke-by-willian`, `npm test` passa; `npm start` serve o jogo; uma música do cache copiado toca e pontua; uma música nova é preparada do início ao fim no Windows.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * Clone em `C:\DEV\game-karaoke-by-willian`; `backend/cache` (12 pastas, ~470 MB), `backend/data` e `worker/models` copiados do WSL com `robocopy`.
+  * `npm ci` ok; `npm test`: 59/59 (3 execuções). Corrigida falha intermitente só do Windows (`ENOTEMPTY` ao apagar pasta temporária nos testes): `fs.rm*` dos testes agora usam `maxRetries: 5, retryDelay: 100`.
+  * Venv do worker criado com `py -3.12 worker\setup\install.py --accelerator cpu --skip-model` (o `py` padrão da máquina é 3.15, sem suporte nas libs de IA). O Kaspersky intercepta HTTPS: ver nota no §7 passo 4.
+  * `install.py` não registrava o pacote `karaoke_worker` no venv (no WSL existia um `karaoke_worker.pth` criado à mão). Agora grava o `.pth` automaticamente.
+  * `npm start`: `/api/health` responde com worker ok (perfil `cpu`, yt-dlp, modelo); biblioteca com 11 músicas prontas; busca no YouTube ok; FLAC servido; frontend ok. Status `degraded` só porque **falta o ffmpeg no Windows**.
+  * ffmpeg 9.1 instalado via `winget install --id Gyan.FFmpeg -e`; `/api/health` passa a `ok`.
+  * Preparo de música nova de ponta a ponta no Windows (`A9kTV-wpiWk`, 199 s de áudio, CPU): **pronta em ~86 s** (separação ~65 s, pitch + análise + empacotamento ~10 s). Gerou FLACs, `pitch_map.json`, letra sincronizada e compatibilidade final `good`. Atenção: `GET /api/jobs/:id` devolve o estado no campo `state` (não `status`).
+  * **Pendente:** tocar e pontuar uma música no Chrome com microfone real (validação manual). MicParaCaixa ainda não foi trazido para `native/` (fica para a T5.5).
+  * `worker/accelerator_profile.json` está versionado apesar do `.gitignore`; é específico de cada máquina (caminho do Python). Não commitar as mudanças locais dele.
 
 ### `T5.1` — Contrato de ambiente e resolvedores de caminho
 * **Status:** `[ ] NÃO INICIADA`

@@ -21,7 +21,7 @@ function createTempCacheDir() {
 
 test("Fila FIFO processa 1 job por vez e deduplica prepare do mesmo videoId", async (t) => {
   const tempCache = createTempCacheDir();
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache, maxSizeGb: 10 });
   const supervisor = createProcessSupervisor({
@@ -61,7 +61,7 @@ test("Fila FIFO processa 1 job por vez e deduplica prepare do mesmo videoId", as
 
 test("Cancelamento interrompe o worker em execução e marca o job como canceled", async (t) => {
   const tempCache = createTempCacheDir();
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache, maxSizeGb: 10 });
   const supervisor = createProcessSupervisor({
@@ -85,7 +85,7 @@ test("Cancelamento interrompe o worker em execução e marca o job como canceled
 
 test("Timeout por etapa encerra worker travado e marca o job como failed", async (t) => {
   const tempCache = createTempCacheDir();
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache, maxSizeGb: 10 });
   const supervisor = createProcessSupervisor({
@@ -106,7 +106,7 @@ test("Timeout por etapa encerra worker travado e marca o job como failed", async
 
 test("Retomada pula etapas já registradas em steps_done do manifest.json", async (t) => {
   const tempCache = createTempCacheDir();
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache, maxSizeGb: 10 });
   const supervisor = createProcessSupervisor({
@@ -143,7 +143,7 @@ test("Retomada pula etapas já registradas em steps_done do manifest.json", asyn
 
 test("CacheManager aplica limpeza LRU removendo a música menos recente", (t) => {
   const tempCache = createTempCacheDir();
-  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(tempCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const cacheManager = createCacheManager({ cacheRoot: tempCache, maxSizeGb: 10 });
 

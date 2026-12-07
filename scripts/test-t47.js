@@ -329,6 +329,6 @@ test("Fluxo End-to-End Completo do MVP sobre HTTP local (127.0.0.1)", async () =
     assert.equal(delData.deleted, true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
-    await fsp.rm(tmpRoot, { recursive: true, force: true });
+    await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

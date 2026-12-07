@@ -103,7 +103,7 @@ test("playerStore gerencia Convidado, validação de nome, localStorage e sincro
     assert.equal(reloadedStore.getActivePlayer().isGuest, true);
     assert.equal(storage.getItem(LAST_PLAYER_STORAGE_KEY), "guest");
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -192,6 +192,6 @@ test("Partida concluída com backend desligado salva na fila local e sincroniza 
 
     client.destroy();
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
