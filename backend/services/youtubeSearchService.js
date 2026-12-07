@@ -89,7 +89,7 @@ function isNetworkFailure(err) {
 }
 
 export function createYoutubeSearchService({ cacheManager, execRunner = defaultExecRunner } = {}) {
-  const { bin, prefixArgs } = runtimePaths.ytdlp;
+  const { bin, prefixArgs, jsRuntimeArgs } = runtimePaths.ytdlp;
 
   async function searchVideos(rawQuery, { limit = 10 } = {}) {
     const query = String(rawQuery || "").trim();
@@ -108,6 +108,7 @@ export function createYoutubeSearchService({ cacheManager, execRunner = defaultE
 
     const args = [
       ...prefixArgs,
+      ...jsRuntimeArgs,
       "--dump-single-json",
       "--flat-playlist",
       "--no-warnings",

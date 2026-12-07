@@ -39,6 +39,11 @@ function cleanEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
+/** Só o comando do yt-dlp (bin + prefixo), sem os argumentos de runtime JS. */
+function ytdlpCommand(rp) {
+  return { bin: rp.ytdlp.bin, prefixArgs: rp.ytdlp.prefixArgs };
+}
+
 test("Sem variáveis KARAOKE_* o layout de desenvolvimento é mantido", () => {
   const rp = resolveRuntimePaths({}, { venvPaths: FAKE_VENV, devRoot: "/repo" });
   assert.equal(rp.mode, "dev");
@@ -52,7 +57,7 @@ test("Sem variáveis KARAOKE_* o layout de desenvolvimento é mantido", () => {
     baseArgs: ["-m", "karaoke_worker"],
     cwd: "/repo",
   });
-  assert.deepEqual(rp.ytdlp, { bin: "/fake/venv/yt-dlp", prefixArgs: [] });
+  assert.deepEqual(ytdlpCommand(rp), { bin: "/fake/venv/yt-dlp", prefixArgs: [] });
   assert.equal(rp.tempDir, os.tmpdir());
   assert.equal(rp.port, null);
   assert.equal(rp.micMonitor, null);
@@ -84,7 +89,7 @@ test("Com variáveis KARAOKE_* backend usa exclusivamente os caminhos informados
     baseArgs: [],
     cwd: path.join(root, "app"),
   });
-  assert.deepEqual(rp.ytdlp, { bin: path.join(root, "bin", "yt-dlp.exe"), prefixArgs: [] });
+  assert.deepEqual(ytdlpCommand(rp), { bin: path.join(root, "bin", "yt-dlp.exe"), prefixArgs: [] });
   assert.equal(rp.tempDir, path.join(root, "tmp"));
   assert.equal(rp.nodeBin, path.join(root, "runtime", "node.exe"));
   assert.deepEqual(rp.micMonitor, {
@@ -122,26 +127,34 @@ test("Ordem de resolução do yt-dlp: KARAOKE_YTDLP > YTDLP_BIN existente > venv
   const onlyPython = { ...noVenv, hasVenv: true };
   const exists = (p) => p === path.resolve("/legado/yt-dlp");
 
-  assert.deepEqual(
-    resolveRuntimePaths({ KARAOKE_YTDLP: "/novo/yt-dlp", YTDLP_BIN: "/legado/yt-dlp" }, { venvPaths: FAKE_VENV, exists }).ytdlp,
-    { bin: path.resolve("/novo/yt-dlp"), prefixArgs: [] }
-  );
-  assert.deepEqual(
-    resolveRuntimePaths({ YTDLP_BIN: "/legado/yt-dlp" }, { venvPaths: FAKE_VENV, exists }).ytdlp,
-    { bin: path.resolve("/legado/yt-dlp"), prefixArgs: [] }
-  );
-  assert.deepEqual(
-    resolveRuntimePaths({ YTDLP_BIN: "/nao-existe" }, { venvPaths: FAKE_VENV, exists }).ytdlp,
-    { bin: "/fake/venv/yt-dlp", prefixArgs: [] }
-  );
-  assert.deepEqual(resolveRuntimePaths({}, { venvPaths: onlyPython, exists }).ytdlp, {
-    bin: "/py",
-    prefixArgs: ["-m", "yt_dlp"],
-  });
-  assert.deepEqual(resolveRuntimePaths({}, { venvPaths: noVenv, exists }).ytdlp, {
-    bin: "yt-dlp",
+  const yt = (env, venvPaths) => ytdlpCommand(resolveRuntimePaths(env, { venvPaths, exists }));
+
+  assert.deepEqual(yt({ KARAOKE_YTDLP: "/novo/yt-dlp", YTDLP_BIN: "/legado/yt-dlp" }, FAKE_VENV), {
+    bin: path.resolve("/novo/yt-dlp"),
     prefixArgs: [],
   });
+  assert.deepEqual(yt({ YTDLP_BIN: "/legado/yt-dlp" }, FAKE_VENV), {
+    bin: path.resolve("/legado/yt-dlp"),
+    prefixArgs: [],
+  });
+  assert.deepEqual(yt({ YTDLP_BIN: "/nao-existe" }, FAKE_VENV), { bin: "/fake/venv/yt-dlp", prefixArgs: [] });
+  assert.deepEqual(yt({}, onlyPython), { bin: "/py", prefixArgs: ["-m", "yt_dlp"] });
+  assert.deepEqual(yt({}, noVenv), { bin: "yt-dlp", prefixArgs: [] });
+});
+
+test("yt-dlp recebe o Node como runtime JS: KARAOKE_NODE ou o Node que roda o backend", () => {
+  const portable = resolveRuntimePaths(
+    { KARAOKE_NODE: "/pendrive/runtime/node.exe" },
+    { venvPaths: FAKE_VENV, devRoot: "/repo" }
+  );
+  assert.deepEqual(portable.ytdlp.jsRuntimeArgs, [
+    "--js-runtimes",
+    `node:${path.resolve("/pendrive/runtime/node.exe")}`,
+  ]);
+
+  const dev = resolveRuntimePaths({}, { venvPaths: FAKE_VENV, devRoot: "/repo" });
+  assert.equal(dev.nodeBin, process.execPath);
+  assert.deepEqual(dev.ytdlp.jsRuntimeArgs, ["--js-runtimes", `node:${process.execPath}`]);
 });
 
 test("Processo Node real: configLoader e runtimePaths seguem o ambiente herdado", (t) => {

@@ -92,7 +92,8 @@ export function createProcessSupervisor(options = {}) {
     const args = [...baseArgs, "run", "--job", jobPath];
     child = spawn(command, args, {
       cwd,
-      env: { ...process.env, ...extraEnv },
+      // KARAOKE_NODE: o worker passa o mesmo Node ao yt-dlp como runtime JS (FASE_5 §6.4)
+      env: { ...process.env, KARAOKE_NODE: runtimePaths.nodeBin, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
 

@@ -1,0 +1,60 @@
+{
+  "$comment": "Binários externos do build portátil (FASE_5 §6.5). Versões fixadas; o SHA-256 é sempre verificado. Para atualizar: troque version/url/sha256 usando o hash publicado pela fonte oficial (sha256_source) e rode packaging/lib/Get-Dependencies.ps1. Destinos 'to' são relativos à raiz da pasta portátil.",
+  "schema": 1,
+  "downloads": [
+    {
+      "name": "node",
+      "version": "26.14.0",
+      "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip",
+      "sha256": "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c",
+      "sha256_source": "https://nodejs.org/dist/v26.14.0/SHASUMS256.txt",
+      "type": "zip",
+      "extract": [
+        { "from": "node-v26.14.0-win-x64/node.exe", "to": "runtime/node.exe" },
+        { "from": "node-v26.14.0-win-x64/LICENSE", "to": "licenses/node-LICENSE.txt" }
+      ]
+    },
+    {
+      "name": "ffmpeg",
+      "version": "9.1-essentials",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "sha256_source": "digest do asset no GitHub Releases + https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
+      "type": "zip",
+      "extract": [
+        { "from": "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe", "to": "bin/ffmpeg.exe" },
+        { "from": "ffmpeg-9.1-essentials_build/bin/ffprobe.exe", "to": "bin/ffprobe.exe" },
+        { "from": "ffmpeg-9.1-essentials_build/LICENSE", "to": "licenses/ffmpeg-LICENSE.txt" }
+      ]
+    },
+    {
+      "name": "yt-dlp",
+      "version": "2026.12.06",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
+      "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
+      "sha256_source": "SHA2-256SUMS do release + digest do asset no GitHub Releases",
+      "type": "file",
+      "to": "bin/yt-dlp.exe"
+    }
+  ],
+  "system_files": [
+    {
+      "name": "vc-runtime",
+      "description": "Runtime do Visual C++ (x64) redistribuível junto da aplicação, copiado do VC++ Redistributable instalado na máquina de build.",
+      "source_dir": "%SystemRoot%\\System32",
+      "files": [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "msvcp140_2.dll",
+        "msvcp140_atomic_wait.dll",
+        "msvcp140_codecvt_ids.dll",
+        "concrt140.dll",
+        "vccorlib140.dll",
+        "vcomp140.dll"
+      ],
+      "to": "worker"
+    }
+  ]
+}

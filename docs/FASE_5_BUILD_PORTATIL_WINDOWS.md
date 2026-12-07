@@ -123,7 +123,7 @@ Hoje o código assume o layout de desenvolvimento: `scripts/lib/venvPaths.js` ap
 | `KARAOKE_MODELS_DIR` | worker | `<raiz>\worker\models` | `worker/models` |
 | `KARAOKE_TEMP_DIR` | Node, worker | `%TEMP%\karaoke-<hash da raiz>` | `os.tmpdir()` |
 | `KARAOKE_MIC_MONITOR_CMD` | Node | `<raiz>\Karaoke.exe` + arg `mic-monitor` | ausente → recurso desabilitado (ou caminho do build de dev do C#) |
-| `KARAOKE_NODE` | worker (yt-dlp JS runtime) | `<raiz>\runtime\node.exe` | `node` no PATH |
+| `KARAOKE_NODE` | Node e worker (runtime JS do yt-dlp) | `<raiz>\runtime\node.exe` | Node: o próprio `process.execPath`; worker: o backend repassa `KARAOKE_NODE` ao processo do worker, senão `node` no PATH |
 | `KARAOKE_PORT` | Node | da `config.override.json` | `config.server.port` |
 
 Regras:
@@ -204,7 +204,7 @@ Eventos (`stdout`):
 * **Mudanças no código Python:**
   * `util/paths.py`: resolve `WORKER_DIR`, `MODELS_DIR`, `PROFILE_FILE`, `FFMPEG`, `FFPROBE`, `YTDLP` seguindo a §5; `hardware.py`, `download.py`, `analyze.py`, `package.py` e `separate.py` passam a usar esse módulo em vez de `shutil.which`/`__file__`.
   * `doctor --json` passa a reportar `mode` (`dev|portable`), `frozen: true|false` e os caminhos efetivos.
-* **yt-dlp e JavaScript:** versões recentes do yt-dlp exigem um runtime JS externo para o YouTube. Como o portátil já leva `node.exe`, passar `--js-runtimes node:<KARAOKE_NODE>` nas chamadas do yt-dlp (worker e `youtubeSearchService.js`). Confirmar a sintaxe exata na versão fixada no momento da implementação.
+* **yt-dlp e JavaScript:** versões recentes do yt-dlp exigem um runtime JS externo para o YouTube e só ativam o `deno` por padrão. Sem runtime, o log mostra `JS runtimes: none` e o aviso de que extrair sem runtime está obsoleto e pode perder formatos. Todas as chamadas passam `--js-runtimes node:<caminho>` (sintaxe confirmada no yt-dlp 2026.12.06): o backend usa `runtimePaths.ytdlp.jsRuntimeArgs` (busca e metadados, com o Node que roda o backend); o worker usa `paths.ytdlp_js_runtime_args()` (etapa `download`), com o `KARAOKE_NODE` que o `processSupervisor` repassa. Isso vale também no dev.
 
 ### 6.5 Binários externos (`packaging/deps.json`)
 Arquivo versionado com, para cada dependência: `name`, `version`, `url`, `sha256`, `extract` (o que copiar). Fontes:
@@ -214,6 +214,8 @@ Arquivo versionado com, para cada dependência: `name`, `version`, `url`, `sha25
 * Runtime VC++: copiado do **VC++ Redistributable x64 instalado na máquina de build** (`%SystemRoot%\System32\msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll`), que a licença do Visual C++ permite redistribuir junto da aplicação. O script falha se não encontrar.
 
 Downloads ficam em `packaging/.downloads/` (ignorada no Git) e são reaproveitados entre builds; o SHA-256 é sempre verificado.
+
+Implementação (T5.4): `packaging/lib/Get-Dependencies.ps1 [-DepsFile] [-DownloadDir] [-OutDir] [-SkipSystemFiles]` monta em `packaging/build/deps/` o layout da pasta portátil (`runtime\node.exe`, `bin\ffmpeg.exe`, `bin\ffprobe.exe`, `bin\yt-dlp.exe`, `licenses\`, `worker\*.dll` do VC++) e grava `deps-manifest.json` (nomes, versões e hashes, para o `version.json` da T5.7). O `deps.json` tem duas listas: `downloads` (tipo `zip`, com `extract` `from`→`to`, ou `file`, com `to`) e `system_files` (VC++). Cada download registra em `sha256_source` de onde veio o hash oficial. Para atualizar uma dependência: trocar `version`/`url`/`sha256` pelo hash publicado na fonte e rodar o script. Scripts `.ps1` do build ficam em **UTF-8 com BOM**, senão o PowerShell 5.1 os lê como ANSI e corrompe os acentos.
 
 ### 6.6 Dados, configuração e cache no portátil
 * `backend/utils/configLoader.js`: `CACHE_DIR`/`DATA_DIR` passam a vir de `runtimePaths.js`; `loadDefaultConfig()` faz *merge* profundo de `config/default.json` com `<KARAOKE_DATA_DIR>/config.override.json` quando existir.
@@ -368,11 +370,19 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * Suíte: 76/76.
 
 ### `T5.4` — Dependências binárias fixadas (`deps.json`)
-* **Status:** `[ ] NÃO INICIADA`
-* **Arquivos:** `packaging/deps.json`, `packaging/lib/Get-Dependencies.ps1`, `.gitignore` (`packaging/.downloads/`, `packaging/build/`, `dist/`)
+* **Status:** `[x] FINALIZADA`
+* **Arquivos:** `packaging/deps.json`, `packaging/lib/Get-Dependencies.ps1`, `scripts/test-deps.js` (novo), `backend/utils/runtimePaths.js`, `backend/routes/prepare.js`, `backend/services/youtubeSearchService.js`, `backend/services/processSupervisor.js`, `worker/karaoke_worker/util/paths.py`, `worker/karaoke_worker/steps/download.py`, `scripts/update-ytdlp.js`, `scripts/test-runtime-paths.js`, `packaging/worker/build-worker.ps1` (BOM). O `.gitignore` já tinha sido feito na T5.3.
 * **Detalhes de Implementação:** §6.5 e passagem de `--js-runtimes` ao yt-dlp (§6.4).
 * **Critérios de Aceitação:** download idempotente com verificação SHA-256 (hash errado → falha); busca e download pelo `yt-dlp.exe` empacotado funcionam usando o `node.exe` empacotado como runtime JS.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * Versões fixadas (hashes conferidos em duas fontes oficiais quando havia): **Node 26.14.0 LTS** (`SHASUMS256.txt`); **ffmpeg 9.1 essentials** do gyan.dev via GitHub `GyanD/codexffmpeg` (digest do asset + `.sha256` do gyan.dev); **yt-dlp 2026.12.06** (`SHA2-256SUMS` + digest do asset). Downloads: 39 + 114 + 23 MB, ~9 s na primeira vez. Nas seguintes, tudo é reaproveitado pelo hash.
+  * Tamanhos no portátil: `node.exe` 95 MB, `ffmpeg.exe` + `ffprobe.exe` 211 MB (a build *essentials* é estática), `yt-dlp.exe` 23 MB, VC++ ~2 MB. Licenças do Node e do ffmpeg vão para `licenses\`.
+  * VC++: o PyInstaller já leva `vcruntime140*`/`msvcp140*`/`vcomp140` para `_internal\`. O script copia o conjunto completo do VC++ 14.51 instalado na máquina de build (10 DLLs) para `worker\` por segurança; a T5.8 (Sandbox) confirma se é necessário.
+  * `--js-runtimes node:<caminho>` em todas as chamadas do yt-dlp (backend e worker). Até aqui o dev também rodava **sem** runtime JS (`JS runtimes: none` e aviso de formatos faltando).
+  * `update-ytdlp.js`: no modo portátil roda `yt-dlp.exe -U` no `KARAOKE_YTDLP`; no dev continua com `pip` no venv.
+  * Correções encontradas: zips gerados por algumas ferramentas do Windows usam `\` nos nomes internos (a extração compara normalizado); `.ps1` sem BOM corrompia acentos no PowerShell 5.1 (inclusive no `build-worker.ps1` da T5.3), agora em UTF-8 com BOM.
+  * Testes: `scripts/test-deps.js` (5 casos com URLs `file://`, sem rede: download e reaproveitamento, hash errado falha sem deixar arquivo, cache corrompido baixado de novo, destino fora da pasta recusado, validação do `deps.json` do projeto) e 1 caso novo em `test-runtime-paths.js` (`jsRuntimeArgs`). Suíte: 82/82.
+  * Validação manual com PATH **sem** Node, Python, ffmpeg nem yt-dlp: `yt-dlp.exe -v --js-runtimes node:<runtime\node.exe>` mostra `JS runtimes: node-26.14.0` e resolve os desafios JS com o node empacotado. Cadeia portátil completa, com o backend rodando no `runtime\node.exe` empacotado, worker congelado e ffmpeg/yt-dlp de `bin\`: health `ok`/`portable`, busca com 10 resultados em 3,8 s, preparo de `A9kTV-wpiWk` até `ready` em 96 s (FLACs, `pitch_map.json`, letra).
 
 ### `T5.5` — `mic-monitor` (a partir do MicParaCaixa) + rotas e opção no frontend
 * **Status:** `[ ] NÃO INICIADA`

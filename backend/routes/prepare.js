@@ -20,12 +20,13 @@ const execFileAsync = promisify(execFile);
  */
 async function defaultFetchVideoMetadata(videoId) {
   try {
-    const { bin, prefixArgs } = runtimePaths.ytdlp;
+    const { bin, prefixArgs, jsRuntimeArgs } = runtimePaths.ytdlp;
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const { stdout } = await execFileAsync(
       bin,
       [
         ...prefixArgs,
+        ...jsRuntimeArgs,
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",

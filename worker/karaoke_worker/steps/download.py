@@ -84,6 +84,7 @@ def run(ctx: JobContext) -> None:
 
     cmd = [
         ytdlp_bin,
+        *paths.ytdlp_js_runtime_args(),
         "--no-playlist",
         "--no-warnings",
         "--write-info-json",

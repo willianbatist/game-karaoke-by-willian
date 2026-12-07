@@ -98,6 +98,20 @@ def ytdlp_bin() -> str | None:
     return _resolve_binary("KARAOKE_YTDLP", "yt-dlp")
 
 
+def node_bin() -> str | None:
+    """Runtime JS do yt-dlp: KARAOKE_NODE (o backend sempre passa o Node que o executa) → PATH."""
+    explicit = _env_path("KARAOKE_NODE")
+    if explicit:
+        return str(explicit) if explicit.is_file() else None
+    return shutil.which("node")
+
+
+def ytdlp_js_runtime_args() -> list[str]:
+    """Argumentos que ativam o Node como runtime JS do yt-dlp (só o deno vem ativo por padrão)."""
+    node = node_bin()
+    return ["--js-runtimes", f"node:{node}"] if node else []
+
+
 def expose_binaries_on_path() -> None:
     """
     Põe a pasta do ffmpeg/ffprobe resolvidos no início do PATH deste processo.
@@ -132,4 +146,5 @@ def describe() -> dict[str, str | None]:
         "ffmpeg": ffmpeg_bin(),
         "ffprobe": ffprobe_bin(),
         "yt_dlp": ytdlp_bin(),
+        "node": node_bin(),
     }

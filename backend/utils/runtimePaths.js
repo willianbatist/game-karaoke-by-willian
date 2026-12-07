@@ -52,7 +52,14 @@ export function resolveRuntimePaths(env = process.env, options = {}) {
     ? { command: workerCmd, baseArgs: [], cwd: appDir }
     : { command: venv.pythonBin, baseArgs: ["-m", "karaoke_worker"], cwd: appDir };
 
-  const ytdlp = resolveYtDlp(env, venv, exists);
+  const nodeBin = readEnvPath(env, "KARAOKE_NODE") ?? process.execPath;
+
+  // O yt-dlp só ativa o deno por padrão; o YouTube exige um runtime JS. Usa o Node que já
+  // roda o backend (no portátil, runtime\node.exe) — FASE_5 §6.4.
+  const ytdlp = {
+    ...resolveYtDlp(env, venv, exists),
+    jsRuntimeArgs: ["--js-runtimes", `node:${nodeBin}`],
+  };
 
   const micMonitorCmd = readEnvPath(env, "KARAOKE_MIC_MONITOR_CMD");
 
@@ -66,7 +73,7 @@ export function resolveRuntimePaths(env = process.env, options = {}) {
     tempDir: readEnvPath(env, "KARAOKE_TEMP_DIR") ?? os.tmpdir(),
     worker,
     ytdlp,
-    nodeBin: readEnvPath(env, "KARAOKE_NODE") ?? process.execPath,
+    nodeBin,
     micMonitor: micMonitorCmd ? { command: micMonitorCmd, args: ["mic-monitor"] } : null,
     port: parsePort(readEnv(env, "KARAOKE_PORT")),
   };

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Gera o worker congelado (karaoke-worker.exe, PyInstaller onedir) — FASE_5 T5.3.
 
