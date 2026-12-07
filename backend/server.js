@@ -10,6 +10,7 @@ import configRouter from "./routes/config.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createHistoryRouter } from "./routes/history.js";
 import { createJobsRouter } from "./routes/jobs.js";
+import { createMonitorRouter } from "./routes/monitor.js";
 import { createPlayersRouter } from "./routes/players.js";
 import { createPrepareRouter } from "./routes/prepare.js";
 import { createSearchRouter } from "./routes/search.js";
@@ -19,6 +20,7 @@ import { createCompatibilityService } from "./services/compatibilityService.js";
 import { createHistoryService } from "./services/historyService.js";
 import { createJobQueue } from "./services/jobQueue.js";
 import { createLyricsService } from "./services/lyricsService.js";
+import { createMicMonitorService } from "./services/micMonitorService.js";
 import { createPlayerService } from "./services/playerService.js";
 import { createProcessSupervisor } from "./services/processSupervisor.js";
 import { createYoutubeSearchService } from "./services/youtubeSearchService.js";
@@ -70,6 +72,8 @@ export function createApp(overrides = {}) {
       cacheManager,
     });
 
+  const micMonitorService = overrides.micMonitorService ?? createMicMonitorService();
+
   const historyService =
     overrides.historyService ??
     createHistoryService({
@@ -120,10 +124,12 @@ export function createApp(overrides = {}) {
   );
   app.use("/api/players", createPlayersRouter({ playerService }));
   app.use("/api/history", createHistoryRouter({ historyService }));
+  app.use("/api/monitor", createMonitorRouter({ micMonitorService }));
   app.use(
     "/api/health",
     createHealthRouter({
       cacheManager,
+      micMonitorService,
       doctorOptions: overrides.doctorOptions,
     })
   );
@@ -149,6 +155,7 @@ export function createApp(overrides = {}) {
     youtubeSearchService,
     playerService,
     historyService,
+    micMonitorService,
   };
 
   return app;

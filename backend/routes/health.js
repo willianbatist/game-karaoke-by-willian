@@ -38,7 +38,7 @@ function runWorkerDoctor({ command, baseArgs, cwd, timeoutMs = 15000 }) {
   });
 }
 
-export function createHealthRouter({ cacheManager, doctorOptions = {} }) {
+export function createHealthRouter({ cacheManager, micMonitorService = null, doctorOptions = {} }) {
   const command = doctorOptions.command ?? runtimePaths.worker.command;
   const baseArgs = doctorOptions.baseArgs ?? runtimePaths.worker.baseArgs;
   const cwd = doctorOptions.cwd ?? runtimePaths.worker.cwd;
@@ -75,6 +75,8 @@ export function createHealthRouter({ cacheManager, doctorOptions = {} }) {
           disk: typeof cacheManager.getDiskSpace === "function" ? cacheManager.getDiskSpace() : null,
         },
         worker: cachedDoctor.ok ? cachedDoctor.report : { error: cachedDoctor.error },
+        // Retorno do microfone nativo (FASE_5 §6.3): false no Linux/WSL ou sem Karaoke.exe
+        mic_monitor: Boolean(micMonitorService?.supported),
       });
     } catch (err) {
       return next(err);

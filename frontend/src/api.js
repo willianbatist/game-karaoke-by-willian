@@ -199,6 +199,42 @@ export const api = {
     return `/api/history/export?${params.toString()}`;
   },
 
+  // Retorno do microfone nativo (CONTRACTS.md §13 — só Windows com Karaoke.exe)
+  getMonitor() {
+    return requestJson("/api/monitor");
+  },
+
+  getMonitorStatus() {
+    return requestJson("/api/monitor/status");
+  },
+
+  getMonitorDevices() {
+    return requestJson("/api/monitor/devices");
+  },
+
+  startMonitor({ inputLabel = "", outputLabel = "", gain = 1, engine = "auto" } = {}) {
+    return requestJson("/api/monitor/start", {
+      method: "POST",
+      body: JSON.stringify({
+        input_label: inputLabel || null,
+        output_label: outputLabel || null,
+        gain,
+        engine,
+      }),
+    });
+  },
+
+  setMonitorGain(gain) {
+    return requestJson("/api/monitor", {
+      method: "PATCH",
+      body: JSON.stringify({ gain }),
+    });
+  },
+
+  stopMonitor() {
+    return requestJson("/api/monitor/stop", { method: "POST" });
+  },
+
   /**
    * Inscreve-se no fluxo SSE de um job (`GET /api/jobs/:id/events`).
    * Retorna uma função `close()` para encerrar a conexão.

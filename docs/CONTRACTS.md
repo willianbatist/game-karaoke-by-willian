@@ -83,6 +83,8 @@ Os valores de `options` vêm de `config/default.json` (`worker.*`, `cache.audio_
 ```
 `GET /api/health` devolve `{ "doctor": <esse objeto>, "ytdlp_version": "..." }`.
 
+Desde a T5.5, a resposta de `GET /api/health` também traz `"mic_monitor": true|false` — se o retorno do microfone nativo (§13) está disponível (só no Windows, com o `Karaoke.exe`).
+
 ---
 
 ## 3. Métricas do worker (etapa `analyze`) `[DECISÃO]`
@@ -173,6 +175,7 @@ Lista de rotas `[ARQ 13.1 e FRONT 13]`; formatos `[DECISÃO]` salvo indicação.
 | `GET /api/library` | — | `{ "songs": [ { "videoId", "title", "channel", "duration", "compatibility", "size_bytes", "last_played" } ] }` (só `status: ready`, ordenada por `last_played`/criação) |
 | `DELETE /api/songs/:id` | — | `{ "deleted": true }`; `409` se houver job ativo |
 | `GET /api/health` | — | §2.4 |
+| `GET /api/monitor` (+ `/status`, `/devices`, `/start`, `PATCH`, `/stop`) | ver §13 | retorno do microfone nativo (§13) |
 
 * `POST /api/prepare` — metadados opcionais vêm do resultado de busca escolhido. Se ausentes (ex.: recarregar `#/preparo/:videoId`), o backend os obtém com `yt-dlp --dump-json --no-playlist` do próprio vídeo. Sem metadados utilizáveis, `compatibility` é `null`.
 * `PATCH /api/songs/:id` com `lyrics.selected_id` novo recalcula `lyrics.sync_quality` e `compatibility` (no-op até existir o T4.2). A música precisa estar `ready` (senão `409`).
@@ -339,6 +342,7 @@ Relatório legível, agrupado por jogador, uma linha por partida, por exemplo: `
 | `karaoke.lastPlayer.v1` | id do último jogador (ou `"guest"`) | `[DECISÃO]` |
 | `karaoke.prefs.v1` | preferências de jogo e aparência (ver T4.6) | `[DECISÃO]` |
 | `karaoke.firstRunDone.v1` | booleano do assistente de primeiro uso | `[DECISÃO]` |
+| `karaoke.micMonitor` | `{ outputLabel, gain (0–2), engine: "auto\|wasapi\|audiograph" }` — preferências do retorno do microfone; ligado/desligado **não** é salvo (vem de `GET /api/monitor`) | `[DECISÃO T5.5]` |
 
 * Toda leitura/escrita em `try/catch`; ausência de dados nunca quebra a tela `[ARQ FRONT 8.1]`.
 * **Latência efetiva** = `manifest.user.latency_offsets_ms["<in>|<out>"]` (ajuste por música) → senão `karaoke.latency.v1["<in>|<out>"]` → senão `0`. O slider em Configurações grava o padrão do par; o ajuste na pausa/pré-jogo grava o valor da música (`PATCH /api/songs/:id`).
@@ -360,3 +364,74 @@ Os demais blocos (`cache`, `worker`, `audio`, `tolerances`) são os da T0.1. Tod
 ## 12. Fora de escopo (não implementar)
 
 Modo Campeonato (além do placeholder) · duetos · multiusuário em rede · SQLite · worker residente · roteamento de voz guia/instrumental para saídas distintas (`ARCHITECTURE.md` 8.4) · contas, autenticação ou qualquer hardening além do que a arquitetura descreve (o app é de uso pessoal em `localhost`) · empacotamento/instalador · telemetria.
+
+---
+
+## 13. Retorno do microfone nativo (`Karaoke.exe mic-monitor`) `[DECISÃO T5.5]`
+
+Toca o microfone na saída escolhida com a menor latência possível, fora do navegador (FASE_5 §6.3). É só no Windows. Abre o microfone em modo compartilhado, então não interfere na captura do Chrome usada na pontuação.
+
+### 13.1 Protocolo (JSON Lines)
+* `stdin` recebe um comando JSON por linha. `stdout` emite um evento JSON por linha. `stderr` traz logs livres (o backend os repassa com o prefixo `[mic-monitor]`).
+* Todo comando pode levar `"id"`. A resposta ecoa o mesmo `id`. Eventos **sem** `id` são assíncronos: um `error` seguido de `stopped` quando o dispositivo some ou o motor falha.
+* Fechar o `stdin` (EOF) para o retorno e encerra o processo. Assim, se o backend morre, o processo nativo não fica órfão.
+
+| Comando | Campos | Resposta |
+| :--- | :--- | :--- |
+| `list_devices` | — | `{"event":"devices","inputs":[{"id","label","default"}],"outputs":[...]}` |
+| `start` | `input_label?`, `output_label?`, `gain?` (0–4), `engine?` (`auto` · `wasapi` · `audiograph`), `raw?` (padrão `true`) | `{"event":"started","engine","mode","input","output","sample_rate","input_sample_rate","period_ms","latency_ms","gain","details":{...},"fallback_reason"?}` |
+| `set_gain` | `gain` | `{"event":"gain","gain","running"}` |
+| `status` | — | `{"event":"status","running","engine","latency_ms","render_extra_ms","underruns","silence_ms","trimmed_ms","capture_glitches","capture_age_ms","queue_at_arrival_ms","gain"}` |
+| `stop` | — | `{"event":"stopped"}` |
+| `quit` | — | encerra o processo |
+
+Ao iniciar, o processo emite `{"event":"ready","protocol_version":1,"engines":["wasapi","audiograph"]}`.
+
+Detalhes:
+* **`start` com o retorno já ligado** para o motor atual antes de abrir o novo. Serve para trocar microfone, saída ou motor.
+* **Erros** chegam como `{"event":"error","code","message"}`. Códigos possíveis:
+  * `ACCESS_DENIED`: privacidade do Windows bloqueando apps da área de trabalho;
+  * `DEVICE_NOT_FOUND`;
+  * `DEVICE_LOST`;
+  * `GRAPH_FAILED`: falha ao abrir ou rodar a captura/motor;
+  * `OUTPUT_FAILED`: falha ao abrir a saída;
+  * `UNSUPPORTED_FORMAT`;
+  * `BAD_COMMAND`.
+* **Casamento por label:** vazio usa o dispositivo padrão. Depois, a ordem de tentativa é:
+  1. igualdade exata;
+  2. igualdade sem os prefixos do Chrome (`Padrão - `, `Default - `, `Comunicação - `, `Communications - `);
+  3. "contém", ignorando maiúsculas.
+* **`engine: "auto"`** tenta o WASAPI e cai para o AudioGraph. Não cai se o erro for `ACCESS_DENIED` ou `DEVICE_NOT_FOUND`, porque nesses casos o outro motor falharia igual. Quando cai, o motivo vai em `fallback_reason`.
+* **`latency_ms`:**
+  * WASAPI: idade média do pacote capturado + fila média até tocar. É a parte medida dentro do app; o caminho fixo do driver e do DAC fica de fora.
+  * AudioGraph: é só a latência do grafo, porque ele não expõe a captura.
+  * A medição ponta a ponta é feita com `Karaoke.exe mic-latency` (FASE_5 §6.3).
+
+### 13.2 Rotas HTTP
+
+| Rota | Corpo | Resposta `200` |
+| :--- | :--- | :--- |
+| `GET /api/monitor` | — | estado: `{ supported, running, engine, mode, input, output, gain, latency_ms, period_ms, started_at, details, last_error }` |
+| `GET /api/monitor/status` | — | estado + `live` (campos do evento `status`) quando ligado |
+| `GET /api/monitor/devices` | — | `{ inputs, outputs }` |
+| `POST /api/monitor/start` | `{ input_label?, output_label?, gain? (0–4), engine? }` | estado com `running: true` |
+| `PATCH /api/monitor` | `{ gain }` | estado (troca o ganho **sem** reiniciar o áudio) |
+| `POST /api/monitor/stop` | — | estado com `running: false` (o processo nativo encerra) |
+
+* **Erros:**
+
+  | Situação | Status | Código |
+  | :--- | :--- | :--- |
+  | Microfone bloqueado pela privacidade do Windows | `403` | `ACCESS_DENIED` |
+  | Dispositivo não encontrado | `404` | `DEVICE_NOT_FOUND` |
+  | Ganho ou motor inválido | `400` | `INVALID_GAIN` / `INVALID_ENGINE` |
+  | `PATCH` com o retorno desligado | `409` | `MONITOR_NOT_RUNNING` |
+  | Sem suporte: Linux/WSL ou sem `Karaoke.exe` (vale para todas as rotas, exceto `GET /api/monitor`, que devolve `supported: false`) | `501` | `MONITOR_UNSUPPORTED` |
+  | Processo sem resposta | `504` | `MONITOR_TIMEOUT` |
+  | Processo encerrado | `500` | `MONITOR_EXITED` |
+* **Ciclo de vida do processo:**
+  * É um processo único, criado sob demanda.
+  * `stop` o encerra.
+  * Depois de só listar dispositivos, ele encerra após 30 s ocioso.
+  * Erro assíncrono ou morte do processo deixam o estado `running: false` e registram o motivo em `last_error`.
+* **Ligado/desligado** pertence ao backend: o retorno segue ligado ao trocar de tela no frontend.

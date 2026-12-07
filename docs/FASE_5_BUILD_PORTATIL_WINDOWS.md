@@ -122,7 +122,7 @@ Hoje o código assume o layout de desenvolvimento: `scripts/lib/venvPaths.js` ap
 | `KARAOKE_FFMPEG` / `KARAOKE_FFPROBE` | worker | `<raiz>\bin\ffmpeg.exe` / `ffprobe.exe` | PATH |
 | `KARAOKE_MODELS_DIR` | worker | `<raiz>\worker\models` | `worker/models` |
 | `KARAOKE_TEMP_DIR` | Node, worker | `%TEMP%\karaoke-<hash da raiz>` | `os.tmpdir()` |
-| `KARAOKE_MIC_MONITOR_CMD` | Node | `<raiz>\Karaoke.exe` + arg `mic-monitor` | ausente → recurso desabilitado (ou caminho do build de dev do C#) |
+| `KARAOKE_MIC_MONITOR_CMD` | Node | `<raiz>\Karaoke.exe` + arg `mic-monitor` | ausente → no Windows, usa o build de dev `native/Karaoke.Native/bin/{Release,Debug}/net10.0-windows10.0.19041.0/Karaoke.exe` se existir; senão o recurso fica desabilitado |
 | `KARAOKE_NODE` | Node e worker (runtime JS do yt-dlp) | `<raiz>\runtime\node.exe` | Node: o próprio `process.execPath`; worker: o backend repassa `KARAOKE_NODE` ao processo do worker, senão `node` no PATH |
 | `KARAOKE_PORT` | Node | da `config.override.json` | `config.server.port` |
 
@@ -161,28 +161,54 @@ Origem: protótipo `MicParaCaixa/Program.cs` (projeto local fora do repositório
 
 Mudanças em relação ao protótipo:
 * Remover toda interação de console (`Console.ReadLine`, `ReadKey`, escolha por número).
-* Virar um **processo controlado por JSON Lines** (mesmo espírito do contrato do worker): comandos em `stdin`, eventos em `stdout`, logs livres em `stderr`. Um aplicativo `WinExe` lê/escreve normalmente `stdin/stdout` quando eles são redirecionados por quem o iniciou.
-* Ganho via `AudioDeviceInputNode.OutgoingGain`.
+* Virar um **processo controlado por JSON Lines** (mesmo espírito do contrato do worker): comandos em `stdin`, eventos em `stdout`, logs livres em `stderr`. Um aplicativo `WinExe` lê/escreve normalmente `stdin/stdout` quando eles são redirecionados por quem o iniciou. Protocolo completo (com `id` ecoado nas respostas e eventos assíncronos sem `id`) em `CONTRACTS.md` §13.
+* **Dois motores** (`engine`: `auto` · `wasapi` · `audiograph`):
+  * **WASAPI baixa latência** é o padrão, usado no `auto`.
+    * Modo compartilhado com `IAudioClient3.InitializeSharedAudioStream` no **menor período do motor de áudio**.
+    * Se o período estiver travado por outro app (`E_ENGINE_PERIODICITY_LOCKED`), usa o período atual. Se o driver não suportar, usa o `Initialize` clássico.
+    * Stream `RAW` quando o dispositivo aceita, com categoria `Media` (sem *ducking*).
+    * Thread MMCSS "Pro Audio" esperando os eventos de captura e de saída (`WaitForMultipleObjects`), com uma fila entre eles.
+    * Buffer adaptativo: insere silêncio só quando a saída está quase vazia e a fila também; cresce meio período a cada falha real; corta o excedente uma vez por segundo.
+    * Resample linear quando as taxas diferem.
+    * O ganho tem rampa, para não estalar.
+  * **AudioGraph** é o próprio MicParaCaixa (`LowestLatency`, `Raw` → `Default`, `OutgoingGain`).
+    * É a reserva automática quando o WASAPI falha, exceto em `ACCESS_DENIED`/`DEVICE_NOT_FOUND`.
+    * Também pode ser escolhido nas Configurações.
+* **`Karaoke.exe mic-latency [--engine wasapi|audiograph|both] [--seconds N] [--gain 0.02]`** é uma ferramenta de medição:
+  * Liga o retorno com ganho baixo, grava um segundo stream do microfone e um *loopback* da saída, ambos com timestamp QPC.
+  * Mede o atraso de ponta a ponta por correlação cruzada (FFT).
+  * Exclui só a conversão AD/DA e o caminho acústico.
 
-Comandos (`stdin`, uma linha JSON por comando):
+Comandos e eventos resumidos (detalhes em `CONTRACTS.md` §13):
 ```json
-{"cmd":"list_devices"}
-{"cmd":"start","input_label":"Microfone (USB Audio)","output_label":"Alto-falantes (Realtek)","gain":1.0}
-{"cmd":"set_gain","gain":0.8}
-{"cmd":"stop"}
+{"cmd":"list_devices","id":1}
+{"cmd":"start","id":2,"input_label":"Microfone (USB Audio)","output_label":"Alto-falantes (Realtek)","gain":1.0,"engine":"auto"}
+{"cmd":"set_gain","id":3,"gain":0.8}
+{"cmd":"status","id":4}
+{"cmd":"stop","id":5}
 {"cmd":"quit"}
 ```
-Eventos (`stdout`):
 ```json
-{"event":"ready","protocol_version":1}
-{"event":"devices","inputs":[{"id":"...","label":"...","default":true}],"outputs":[...]}
-{"event":"started","mode":"raw","sample_rate":48000,"quantum_samples":480,"graph_latency_ms":10.0}
-{"event":"stopped"}
-{"event":"error","code":"ACCESS_DENIED|DEVICE_NOT_FOUND|GRAPH_FAILED|OUTPUT_FAILED","message":"..."}
+{"event":"ready","protocol_version":1,"engines":["wasapi","audiograph"]}
+{"id":2,"event":"started","engine":"wasapi","mode":"raw-parcial","sample_rate":48000,"period_ms":2.67,"latency_ms":14.6,"gain":1.0,"details":{...}}
+{"event":"error","code":"ACCESS_DENIED|DEVICE_NOT_FOUND|DEVICE_LOST|GRAPH_FAILED|OUTPUT_FAILED","message":"..."}
 ```
-* **Casamento de dispositivos por nome (label):** o `deviceId` do navegador é opaco e diferente do ID do Windows. O frontend envia o `label` escolhido em *Configurações → Áudio*; o `mic-monitor` procura por igualdade exata e, se não achar, por "contém" ignorando maiúsculas; se ainda não achar → `DEVICE_NOT_FOUND`.
-* **Backend:** novo `backend/services/micMonitorService.js` (processo único, iniciado sob demanda, encerrado ao parar) e rotas `GET /api/monitor/devices`, `POST /api/monitor/start`, `PATCH /api/monitor` (`gain`), `POST /api/monitor/stop`. Se `KARAOKE_MIC_MONITOR_CMD` não existir (Linux/WSL), as rotas respondem `501 MONITOR_UNSUPPORTED` e `/api/health` informa `mic_monitor: false`.
-* **Frontend:** em *Configurações → Áudio*, a opção "Retorno do microfone (monitoring)" já prevista na arquitetura §8.1 passa a usar o `mic-monitor` nativo quando `/api/health` indicar suporte; continua **desligado por padrão** e com aviso de microfonia ("use fone com fio").
+* **Casamento de dispositivos por nome (label):**
+  * O `deviceId` do navegador é opaco e diferente do ID do Windows. O frontend envia o `label` escolhido em *Configurações → Áudio*.
+  * O `mic-monitor` procura nesta ordem:
+    1. igualdade exata;
+    2. igualdade sem os prefixos do Chrome (`Padrão - `, `Default - `, `Comunicação - `…);
+    3. "contém", ignorando maiúsculas.
+  * Se nada casar → `DEVICE_NOT_FOUND`.
+* **Backend:** novo `backend/services/micMonitorService.js` (processo único, iniciado sob demanda, encerrado ao parar) e rotas `GET /api/monitor`, `GET /api/monitor/status`, `GET /api/monitor/devices`, `POST /api/monitor/start`, `PATCH /api/monitor` (`gain`), `POST /api/monitor/stop`. Se `KARAOKE_MIC_MONITOR_CMD` não existir (Linux/WSL), as rotas respondem `501 MONITOR_UNSUPPORTED` e `/api/health` informa `mic_monitor: false`.
+* **Frontend:** em *Configurações → Áudio e Microfone*, o card "Retorno do microfone" tem:
+  * botão Ativado/Desativado;
+  * saída;
+  * volume, aplicado ao vivo;
+  * motor;
+  * estado: atraso estimado e falhas de buffer, atualizado a cada 2 s.
+
+  Usa o microfone escolhido no mesmo card. Fica **desligado por padrão**, com aviso de microfonia ("use fone com fio"). Sem suporte (`GET /api/monitor` → `supported: false`), os controles ficam desabilitados e o motivo aparece. O estado ligado/desligado pertence ao backend: o retorno continua ao trocar de tela.
 * **Convivência com a captura do navegador:** ambos abrem o mesmo microfone em modo compartilhado (WASAPI shared), o que o Windows permite. O `mic-monitor` não altera a captura usada para pontuação.
 
 ### 6.4 Worker congelado (`karaoke-worker.exe`)
@@ -385,12 +411,52 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * Validação manual com PATH **sem** Node, Python, ffmpeg nem yt-dlp: `yt-dlp.exe -v --js-runtimes node:<runtime\node.exe>` mostra `JS runtimes: node-26.14.0` e resolve os desafios JS com o node empacotado. Cadeia portátil completa, com o backend rodando no `runtime\node.exe` empacotado, worker congelado e ffmpeg/yt-dlp de `bin\`: health `ok`/`portable`, busca com 10 resultados em 3,8 s, preparo de `A9kTV-wpiWk` até `ready` em 96 s (FLACs, `pitch_map.json`, letra).
 
 ### `T5.5` — `mic-monitor` (a partir do MicParaCaixa) + rotas e opção no frontend
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Dependências:** `T5.0`
-* **Arquivos:** `native/Karaoke.Native/` (`Program.cs` com seleção de modo, `MicMonitor/*.cs`), `backend/services/micMonitorService.js`, `backend/routes/monitor.js`, `backend/server.js`, `frontend/src/settings/*` (opção de retorno), `docs/CONTRACTS.md` (novo § do protocolo), `scripts/test-mic-monitor-service.js` (com processo falso, como o `fake-worker.js`)
+* **Arquivos:** `native/Karaoke.Native/` (`Program.cs` com seleção de modo, `MicMonitor/*.cs`), `backend/services/micMonitorService.js`, `backend/routes/monitor.js`, `backend/server.js`, `backend/routes/health.js`, `backend/utils/runtimePaths.js`, `frontend/src/views/settingsView.js`, `frontend/src/api.js`, `frontend/src/store.js`, `frontend/i18n/*.json`, `frontend/styles/settings.css`, `.gitignore`, `docs/CONTRACTS.md` (novo § do protocolo), `scripts/test-mic-monitor-service.js` + `scripts/fake-mic-monitor.js` (processo falso, como o `fake-worker.js`)
 * **Detalhes de Implementação:** §6.3.
 * **Critérios de Aceitação:** em *Configurações → Áudio*, ligar o retorno faz a voz sair na saída escolhida com latência perceptivelmente menor que o *monitoring* do Web Audio (registrar `graph_latency_ms` nas notas); trocar o ganho funciona sem reiniciar; `ACCESS_DENIED` mostra a instrução de privacidade do Windows; no Linux/WSL a opção aparece desabilitada com o motivo.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **Projeto nativo:**
+    * `native/Karaoke.Native` (.NET 10, `net10.0-windows10.0.19041.0`, `WinExe`, `AssemblyName` `Karaoke`).
+    * `dotnet build -c Release` gera `bin/Release/.../Karaoke.exe`, que o backend de dev encontra sozinho.
+    * Modos: `mic-monitor`, `mic-latency`. Qualquer outro argumento é o *placeholder* do launcher (T5.6).
+  * **Hardware de teste:**
+    * Microfone "Microfone (Brio 100)" (USB): período fixo de 480 quadros (10 ms), sem RAW.
+    * Saída "Alto-falantes (High Definition Audio Device)": período mínimo de 128 quadros (2,67 ms), RAW suportado. Daí o modo `raw-parcial`.
+    * O período do mic (480) é maior que o buffer da saída (280). O primeiro desenho (encher a saída a cada pacote do mic) falhava com `AUDCLNT_E_BUFFER_TOO_LARGE`. Por isso o motor usa dois eventos e uma fila.
+  * **Latência medida com `mic-latency`** (ponta a ponta, sem AD/DA):
+    * WASAPI e AudioGraph ficam **iguais**, ~30 ms. Ambos são bimodais (~20 ou ~30 ms conforme a fase entre os relógios).
+    * A primeira medição sugeria o AudioGraph 10 ms à frente; as repetições mostraram que era essa bimodalidade.
+    * Composição no WASAPI:
+      * idade do pacote capturado de 14,5–17,6 ms: 10 ms de pacote USB + ~4,5 ms de entrega do Windows;
+      * fila média até tocar de 4,1 ms, contra um piso de 1 período de saída (2,67 ms);
+      * o resto é o caminho fixo do Windows e da placa.
+    * `latency_ms` (o que o app mede) ≈ 14,6 ms. `graph_latency_ms` do AudioGraph = 2,7 ms, mas não inclui a captura.
+    * **Conclusão:** do lado do app estamos a ~1,4 ms do piso do modo compartilhado. O que domina é o microfone USB.
+    * O modo exclusivo não é opção: ele tomaria o microfone e quebraria a captura do Chrome usada na pontuação.
+    * Para reduzir mais, é preciso hardware: microfone na entrada P2/onboard ou interface de áudio com período menor.
+    * O WASAPI fica como padrão (`auto`) porque mantém o atraso estável e mede as próprias falhas.
+  * **Tempos:** ligar leva ~140 ms pelo backend e ~165 ms clicando no frontend. O ganho muda sem reiniciar.
+  * **Validado com hardware real:**
+    * o label "Padrão - Microfone (Brio 100)", vindo do Chrome, casa com o dispositivo certo;
+    * `DEVICE_NOT_FOUND` → 404;
+    * `stop` encerra o processo nativo;
+    * `/api/health` traz `mic_monitor: true`;
+    * no frontend: trocar o motor com o retorno ligado reinicia nele, e sair e voltar da tela mantém o estado.
+  * **Não validado:**
+    * `ACCESS_DENIED` real (exigiria mudar a privacidade do Windows). Coberto pelo processo falso e pela mensagem do frontend.
+    * Comparação subjetiva com o *monitoring* do Web Audio. O app não tinha esse recurso no frontend, então não há base no mesmo app.
+  * **Testes:** `scripts/test-mic-monitor-service.js` cobre 7 casos com o processo falso:
+    * sem suporte → 501;
+    * fluxo completo;
+    * 403/404;
+    * erro assíncrono;
+    * validação;
+    * encerramento por ociosidade e recriação;
+    * processo morto → `MONITOR_EXITED`.
+
+    Suíte: 89/89 (no PowerShell; no Git Bash, 3 asserções acentuadas de `test-deps.js` falham pela *code page* do console, sem relação com a T5.5).
 
 ### `T5.6` — Launcher (`Karaoke.exe`)
 * **Status:** `[ ] NÃO INICIADA`

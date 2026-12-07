@@ -61,7 +61,7 @@ export function resolveRuntimePaths(env = process.env, options = {}) {
     jsRuntimeArgs: ["--js-runtimes", `node:${nodeBin}`],
   };
 
-  const micMonitorCmd = readEnvPath(env, "KARAOKE_MIC_MONITOR_CMD");
+  const micMonitorCmd = readEnvPath(env, "KARAOKE_MIC_MONITOR_CMD") ?? findDevMicMonitor(devRoot, exists, options.platform);
 
   return {
     mode,
@@ -77,6 +77,20 @@ export function resolveRuntimePaths(env = process.env, options = {}) {
     micMonitor: micMonitorCmd ? { command: micMonitorCmd, args: ["mic-monitor"] } : null,
     port: parsePort(readEnv(env, "KARAOKE_PORT")),
   };
+}
+
+/**
+ * Dev no Windows: usa o Karaoke.exe compilado localmente (`dotnet build` em native/Karaoke.Native),
+ * se existir. Fora do Windows (Linux/WSL) o retorno nativo não existe → null.
+ */
+function findDevMicMonitor(devRoot, exists, platform = process.platform) {
+  if (platform !== "win32") return null;
+  const binDir = path.join(devRoot, "native", "Karaoke.Native", "bin");
+  for (const config of ["Release", "Debug"]) {
+    const candidate = path.join(binDir, config, "net10.0-windows10.0.19041.0", "Karaoke.exe");
+    if (exists(candidate)) return candidate;
+  }
+  return null;
 }
 
 /**

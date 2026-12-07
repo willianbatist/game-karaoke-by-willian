@@ -18,12 +18,14 @@ import { playerStore } from "../players/playerStore.js";
 import { renderCurrentRoute } from "../router.js";
 import {
   getAudioSettings,
+  getMicMonitorPrefs,
   getState,
   resetAudioSettings,
   setState,
   setTheme,
   showBanner,
   updateAudioSettings,
+  updateMicMonitorPrefs,
 } from "../store.js";
 import { confirmDialog } from "../ui/confirmModal.js";
 
@@ -54,6 +56,8 @@ export function renderSettingsView(container) {
   let calibrationBeepTimers = [];
 
   const settings = getAudioSettings();
+  const monitorPrefs = getMicMonitorPrefs();
+  let monitorPollTimer = null;
 
   container.replaceChildren();
 
@@ -163,6 +167,63 @@ export function renderSettingsView(container) {
           <span id="cfg-gate-val" class="mono">${settings.rmsThreshold.toFixed(3)}</span>
         </div>
       </div>
+    </section>
+
+    <section class="card" id="cfg-monitor-card">
+      <h2>${t("settings.monitorHeading")}</h2>
+      <p class="muted">${t("settings.monitorDesc")}</p>
+      <p class="settings-label-desc monitor-warning">${t("settings.monitorWarning")}</p>
+
+      <div class="settings-row">
+        <div class="settings-label-group">
+          <span class="settings-label-title">${t("settings.monitorToggleLabel")}</span>
+          <span class="settings-label-desc">${t("settings.monitorToggleDesc")}</span>
+        </div>
+        <div class="settings-control-group">
+          <button type="button" id="cfg-monitor-toggle" class="btn btn-secondary" disabled>
+            ${t("settings.monitorOff")}
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-label-group">
+          <span class="settings-label-title">${t("settings.monitorOutputLabel")}</span>
+          <span class="settings-label-desc">${t("settings.monitorOutputDesc")}</span>
+        </div>
+        <div class="settings-control-group">
+          <select id="cfg-monitor-output" class="select-control" style="max-width: 300px;">
+            <option value="">${t("settings.monitorOutputDefault")}</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-label-group">
+          <span class="settings-label-title">${t("settings.monitorGainLabel")}</span>
+          <span class="settings-label-desc">${t("settings.monitorGainDesc")}</span>
+        </div>
+        <div class="settings-control-group">
+          <input type="range" id="cfg-monitor-gain" min="0" max="2" step="0.05" value="${monitorPrefs.gain}" />
+          <span id="cfg-monitor-gain-val" class="mono">${Math.round(monitorPrefs.gain * 100)}%</span>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-label-group">
+          <span class="settings-label-title">${t("settings.monitorEngineLabel")}</span>
+          <span class="settings-label-desc">${t("settings.monitorEngineDesc")}</span>
+        </div>
+        <div class="settings-control-group">
+          <select id="cfg-monitor-engine" class="select-control">
+            <option value="auto">${t("settings.monitorEngineAuto")}</option>
+            <option value="wasapi">${t("settings.monitorEngineWasapi")}</option>
+            <option value="audiograph">${t("settings.monitorEngineAudiograph")}</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="cfg-monitor-status" class="mono muted monitor-status">${t("settings.monitorIdle")}</div>
     </section>
 
     <section class="card">
@@ -370,6 +431,218 @@ export function renderSettingsView(container) {
       await ensureMicStarted();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // Retorno do microfone nativo (T5.5, CONTRACTS.md §13). O backend é a fonte da verdade do
+  // ligado/desligado: o retorno continua ativo ao trocar de tela até ser desativado aqui.
+  // -------------------------------------------------------------------------
+  const monitorToggleBtn = audioPanel.querySelector("#cfg-monitor-toggle");
+  const monitorOutputSel = audioPanel.querySelector("#cfg-monitor-output");
+  const monitorGainSlider = audioPanel.querySelector("#cfg-monitor-gain");
+  const monitorGainValEl = audioPanel.querySelector("#cfg-monitor-gain-val");
+  const monitorEngineSel = audioPanel.querySelector("#cfg-monitor-engine");
+  const monitorStatusEl = audioPanel.querySelector("#cfg-monitor-status");
+  monitorEngineSel.value = monitorPrefs.engine;
+
+  let monitorState = null;
+  let monitorBusy = false;
+  let monitorDevicesLoaded = false;
+  let gainInFlight = false;
+  let gainQueued = null;
+
+  function selectedMicLabel() {
+    const opt = micSelect.selectedOptions?.[0];
+    return opt && opt.value ? opt.textContent.trim() : "";
+  }
+
+  function describeMonitorError(code, message) {
+    if (code === "ACCESS_DENIED") return t("settings.monitorAccessDenied");
+    if (code === "DEVICE_NOT_FOUND") return t("settings.monitorDeviceNotFound", { message });
+    if (code === "MONITOR_UNSUPPORTED") return t("settings.monitorUnsupported");
+    return t("settings.monitorError", { message });
+  }
+
+  function formatMs(value) {
+    return Number.isFinite(Number(value)) ? Number(value).toFixed(1) : "--";
+  }
+
+  function renderMonitor(state, live = null) {
+    monitorState = state;
+    const supported = Boolean(state?.supported);
+    const running = Boolean(state?.running);
+
+    monitorToggleBtn.disabled = !supported || monitorBusy;
+    monitorToggleBtn.className = running ? "btn btn-primary" : "btn btn-secondary";
+    monitorToggleBtn.textContent = monitorBusy
+      ? t("settings.monitorStarting")
+      : running
+        ? t("settings.monitorOn")
+        : t("settings.monitorOff");
+    monitorToggleBtn.setAttribute("aria-pressed", running ? "true" : "false");
+    for (const el of [monitorOutputSel, monitorGainSlider, monitorEngineSel]) {
+      el.disabled = !supported;
+    }
+
+    let text;
+    if (!supported) {
+      text = t("settings.monitorUnsupported");
+    } else if (running) {
+      const vars = {
+        engine: state.engine === "audiograph" ? "AudioGraph" : "WASAPI",
+        mode: state.mode || "-",
+        latency: formatMs(live?.latency_ms ?? state.latency_ms),
+        period: formatMs(state.period_ms),
+        underruns: live?.underruns ?? 0,
+      };
+      if (state.engine === "audiograph") text = t("settings.monitorRunningGraph", vars);
+      else text = live ? t("settings.monitorRunningLive", vars) : t("settings.monitorRunning", vars);
+      if (state.details?.fallback_reason) {
+        text += `\n${t("settings.monitorFallback", { reason: state.details.fallback_reason })}`;
+      }
+    } else if (state?.last_error) {
+      text = t("settings.monitorStoppedWithError", {
+        message: describeMonitorError(state.last_error.code, state.last_error.message),
+      });
+    } else {
+      text = t("settings.monitorIdle");
+    }
+    monitorStatusEl.textContent = text;
+    scheduleMonitorPoll();
+  }
+
+  function scheduleMonitorPoll() {
+    clearTimeout(monitorPollTimer);
+    monitorPollTimer = null;
+    if (disposed || !monitorState?.running) return;
+    monitorPollTimer = setTimeout(async () => {
+      try {
+        const st = await api.getMonitorStatus();
+        if (!disposed && !monitorBusy) renderMonitor(st, st.live ?? null);
+      } catch {
+        if (!disposed) scheduleMonitorPoll();
+      }
+    }, 2000);
+  }
+
+  async function loadMonitorDevices() {
+    if (monitorDevicesLoaded || !monitorState?.supported) return;
+    try {
+      const { outputs = [] } = await api.getMonitorDevices();
+      if (disposed) return;
+      monitorDevicesLoaded = true;
+      const saved = getMicMonitorPrefs().outputLabel;
+      const defaultOpt = document.createElement("option");
+      defaultOpt.value = "";
+      defaultOpt.textContent = t("settings.monitorOutputDefault");
+      monitorOutputSel.replaceChildren(defaultOpt);
+      for (const dev of outputs) {
+        const opt = document.createElement("option");
+        opt.value = dev.label;
+        opt.textContent = dev.label;
+        if (dev.label === saved) opt.selected = true;
+        monitorOutputSel.appendChild(opt);
+      }
+    } catch {
+      // Sem a lista, fica só a saída padrão
+    }
+  }
+
+  async function refreshMonitor() {
+    try {
+      const st = await api.getMonitor();
+      if (disposed) return;
+      renderMonitor(st);
+      await loadMonitorDevices();
+    } catch {
+      if (!disposed) renderMonitor({ supported: false, running: false });
+    }
+  }
+
+  async function startMonitor() {
+    const prefs = getMicMonitorPrefs();
+    monitorBusy = true;
+    renderMonitor(monitorState);
+    try {
+      const st = await api.startMonitor({
+        inputLabel: selectedMicLabel(),
+        outputLabel: prefs.outputLabel,
+        gain: prefs.gain,
+        engine: prefs.engine,
+      });
+      monitorBusy = false;
+      if (!disposed) renderMonitor(st);
+    } catch (err) {
+      monitorBusy = false;
+      if (disposed) return;
+      showBanner("error", describeMonitorError(err.code, err.message));
+      await refreshMonitor();
+    }
+  }
+
+  async function stopMonitor() {
+    monitorBusy = true;
+    renderMonitor(monitorState);
+    try {
+      const st = await api.stopMonitor();
+      monitorBusy = false;
+      if (!disposed) renderMonitor(st);
+    } catch (err) {
+      monitorBusy = false;
+      if (disposed) return;
+      showBanner("error", describeMonitorError(err.code, err.message));
+      await refreshMonitor();
+    }
+  }
+
+  /** Reinicia com a nova configuração (mic/saída/motor) se o retorno estiver ligado. */
+  function restartMonitorIfRunning() {
+    if (monitorState?.running && !monitorBusy) startMonitor();
+  }
+
+  async function sendMonitorGain(gain) {
+    if (gainInFlight) {
+      gainQueued = gain;
+      return;
+    }
+    gainInFlight = true;
+    try {
+      const st = await api.setMonitorGain(gain);
+      if (!disposed) monitorState = st;
+    } catch {
+      // Retorno pode ter parado nesse meio-tempo: o polling atualiza o estado
+    } finally {
+      gainInFlight = false;
+      if (gainQueued !== null) {
+        const next = gainQueued;
+        gainQueued = null;
+        sendMonitorGain(next);
+      }
+    }
+  }
+
+  monitorToggleBtn.addEventListener("click", () => {
+    if (monitorBusy) return;
+    if (monitorState?.running) stopMonitor();
+    else startMonitor();
+  });
+
+  monitorOutputSel.addEventListener("change", () => {
+    updateMicMonitorPrefs({ outputLabel: monitorOutputSel.value });
+    restartMonitorIfRunning();
+  });
+
+  monitorEngineSel.addEventListener("change", () => {
+    updateMicMonitorPrefs({ engine: monitorEngineSel.value });
+    restartMonitorIfRunning();
+  });
+
+  monitorGainSlider.addEventListener("input", () => {
+    const { gain } = updateMicMonitorPrefs({ gain: Number(monitorGainSlider.value) });
+    monitorGainValEl.textContent = `${Math.round(gain * 100)}%`;
+    if (monitorState?.running) sendMonitorGain(gain);
+  });
+
+  micSelect?.addEventListener("change", () => restartMonitorIfRunning());
 
   gainSlider?.addEventListener("input", () => {
     const val = Number(gainSlider.value);
@@ -1026,9 +1299,11 @@ export function renderSettingsView(container) {
   container.appendChild(shell);
 
   populateDevices();
+  refreshMonitor();
 
   return () => {
     disposed = true;
+    clearTimeout(monitorPollTimer);
     calibrating = false;
     clearCalibrationTimers();
     micCapture.stop();

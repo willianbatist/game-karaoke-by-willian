@@ -4,6 +4,8 @@
 
 const THEME_STORAGE_KEY = "karaoke.theme";
 const AUDIO_SETTINGS_KEY = "karaoke.audioSettings";
+const MIC_MONITOR_KEY = "karaoke.micMonitor";
+const MONITOR_ENGINES = new Set(["auto", "wasapi", "audiograph"]);
 const VALID_THEMES = new Set(["dark", "light"]);
 
 export const DEFAULT_AUDIO_SETTINGS = Object.freeze({
@@ -150,4 +152,35 @@ export function showBanner(type, message) {
 
 export function clearBanner() {
   setState({ banner: null });
+}
+
+// Preferências do retorno do microfone (o estado ligado/desligado vem do backend: GET /api/monitor)
+export const DEFAULT_MIC_MONITOR_PREFS = Object.freeze({
+  outputLabel: "",
+  gain: 1.0,
+  engine: "auto",
+});
+
+function normalizeMicMonitorPrefs(raw = {}) {
+  const gain = Number(raw.gain);
+  return {
+    outputLabel: typeof raw.outputLabel === "string" ? raw.outputLabel : "",
+    gain: Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : DEFAULT_MIC_MONITOR_PREFS.gain,
+    engine: MONITOR_ENGINES.has(raw.engine) ? raw.engine : "auto",
+  };
+}
+
+export function getMicMonitorPrefs() {
+  try {
+    const raw = readStorageItem(MIC_MONITOR_KEY);
+    return normalizeMicMonitorPrefs(raw ? JSON.parse(raw) : {});
+  } catch {
+    return { ...DEFAULT_MIC_MONITOR_PREFS };
+  }
+}
+
+export function updateMicMonitorPrefs(partial) {
+  const next = normalizeMicMonitorPrefs({ ...getMicMonitorPrefs(), ...partial });
+  writeStorageItem(MIC_MONITOR_KEY, JSON.stringify(next));
+  return next;
 }
