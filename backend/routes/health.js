@@ -71,6 +71,8 @@ export function createHealthRouter({ cacheManager, doctorOptions = {} }) {
         cache: {
           root: cacheManager.cacheRoot,
           total_bytes: cacheManager.getTotalCacheBytes(),
+          auto_cleanup: cacheManager.autoCleanup !== false,
+          disk: typeof cacheManager.getDiskSpace === "function" ? cacheManager.getDiskSpace() : null,
         },
         worker: cachedDoctor.ok ? cachedDoctor.report : { error: cachedDoctor.error },
       });

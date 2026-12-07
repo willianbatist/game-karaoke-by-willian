@@ -21,13 +21,52 @@ const DEFAULT_SCORING_CONFIG = {
   },
 };
 
+export const OVERRIDE_FILE_NAME = "config.override.json";
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
- * Lê e interpreta config/default.json.
+ * Merge profundo: objetos são mesclados recursivamente; arrays e valores escalares do override substituem.
  */
-export function loadDefaultConfig() {
-  const filePath = path.join(CONFIG_DIR, "default.json");
-  const raw = fs.readFileSync(filePath, "utf-8");
-  return JSON.parse(raw);
+export function deepMerge(base, override) {
+  if (!isPlainObject(base) || !isPlainObject(override)) {
+    return override === undefined ? base : override;
+  }
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] = isPlainObject(value) && isPlainObject(base[key]) ? deepMerge(base[key], value) : value;
+  }
+  return result;
+}
+
+/**
+ * Lê <dataDir>/config.override.json. Ausente → null. Inválido → aviso e null
+ * (um override quebrado no pendrive não pode impedir o app de abrir).
+ */
+function readOverride(dataDir) {
+  const filePath = path.join(dataDir, OVERRIDE_FILE_NAME);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8").replace(/^﻿/, ""));
+    if (isPlainObject(parsed)) return parsed;
+    console.warn(`[config] ${filePath} ignorado: o conteúdo deve ser um objeto JSON.`);
+  } catch (err) {
+    console.warn(`[config] ${filePath} ignorado: JSON inválido (${err.message}).`);
+  }
+  return null;
+}
+
+/**
+ * Lê config/default.json e aplica por cima <dataDir>/config.override.json, se existir
+ * (FASE_5_BUILD_PORTATIL_WINDOWS.md §6.6). Os diretórios são injetáveis nos testes.
+ */
+export function loadDefaultConfig({ configDir = CONFIG_DIR, dataDir = DATA_DIR } = {}) {
+  const filePath = path.join(configDir, "default.json");
+  const base = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  const override = readOverride(dataDir);
+  return override ? deepMerge(base, override) : base;
 }
 
 /**

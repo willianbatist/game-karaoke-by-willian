@@ -37,6 +37,8 @@ export function createApp(overrides = {}) {
     createCacheManager({
       cacheRoot: overrides.cacheRoot ?? CACHE_DIR,
       maxSizeGb: Number(cfg.cache?.max_size_gb ?? 10),
+      autoCleanup: cfg.cache?.auto_cleanup !== false,
+      minFreeMb: Number(cfg.cache?.min_free_mb ?? 500),
     });
 
   const supervisor = overrides.supervisor ?? createProcessSupervisor();

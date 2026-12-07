@@ -37,6 +37,9 @@ function computeDirectorySizeBytes(dirPath) {
 export function createCacheManager(options = {}) {
   const cacheRoot = path.resolve(options.cacheRoot ?? CACHE_DIR);
   const maxSizeGb = Number(options.maxSizeGb ?? 10);
+  // false no portátil: o pendrive nunca apaga músicas sozinho (FASE_5 §6.6)
+  const autoCleanup = options.autoCleanup !== false;
+  const minFreeBytes = Math.max(0, Number(options.minFreeMb ?? 500)) * 1024 * 1024;
 
   fs.mkdirSync(cacheRoot, { recursive: true });
 
@@ -189,7 +192,22 @@ export function createCacheManager(options = {}) {
   }
 
   /**
+   * Espaço livre no volume do cache (ARCHITECTURE.md §11, "Disco cheio").
+   * Retorna null se o sistema não informar (statfs indisponível).
+   */
+  function getDiskSpace() {
+    try {
+      const stats = fs.statfsSync(cacheRoot);
+      const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+      return { free_bytes: freeBytes, min_free_bytes: minFreeBytes, low_space: freeBytes < minFreeBytes };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Política LRU (ARCHITECTURE.md §13.6): remove pastas mais antigas se ultrapassar o limite.
+   * Com cache.auto_cleanup = false não remove nada (o usuário limpa manualmente).
    */
   function enforceLru({
     hasActiveJob = () => false,
@@ -197,6 +215,10 @@ export function createCacheManager(options = {}) {
   } = {}) {
     let totalBytes = getTotalCacheBytes();
     const removed = [];
+
+    if (!autoCleanup) {
+      return { removed, totalBytes, skipped: true };
+    }
 
     if (totalBytes <= maxBytes || !fs.existsSync(cacheRoot)) {
       return { removed, totalBytes };
@@ -256,6 +278,8 @@ export function createCacheManager(options = {}) {
     rehydrate,
     getTotalCacheBytes,
     getSongSizeBytes,
+    getDiskSpace,
     enforceLru,
+    autoCleanup,
   };
 }

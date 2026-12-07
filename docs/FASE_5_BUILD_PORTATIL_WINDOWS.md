@@ -333,11 +333,18 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * `worker/accelerator_profile.json` removido do controle de versão (`git rm --cached`; já estava no `.gitignore`).
 
 ### `T5.2` — Pasta de dados portátil, `config.override.json` e cache sem limpeza automática
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Arquivos:** `backend/utils/configLoader.js`, `backend/services/cacheManager.js`, `config/default.json` (`cache.auto_cleanup: true`), `scripts/test-config-override.js` (novo)
 * **Detalhes de Implementação:** §6.6.
 * **Critérios de Aceitação:** *merge* profundo testado; com `auto_cleanup: false` nenhuma música é removida mesmo acima de `max_size_gb`; aviso de pouco espaço livre aparece em `/api/health`.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * `configLoader.loadDefaultConfig({ configDir, dataDir })`: lê `config/default.json` e aplica `deepMerge` com `<DATA_DIR>/config.override.json` (objetos mesclados; escalares e arrays substituídos). No dev o arquivo seria `backend/data/config.override.json` (ignorado pelo Git). Override com BOM é aceito; JSON inválido ou que não seja objeto é **ignorado com `console.warn`** (não derruba o app). `/api/config` e a porta do `server.js` passam a refletir o override (`KARAOKE_PORT` continua tendo prioridade).
+  * `config/default.json`: novas chaves `cache.auto_cleanup: true`, `cache.min_free_mb: 500` e `worker.device: "auto"`.
+  * `cacheManager`: opções `autoCleanup` e `minFreeMb`; `enforceLru` retorna `{ removed: [], skipped: true }` quando desligado; novo `getDiskSpace()` (`fs.statfsSync` no volume do cache).
+  * `/api/health`: `cache.auto_cleanup` e `cache.disk` (`free_bytes`, `min_free_bytes`, `low_space`). A exibição do aviso na interface fica para quando a UI consumir o campo (não está no escopo desta task).
+  * `jobQueue`: `options.device` do `job.json` vem de `worker.device` (antes era sempre `"auto"`). O worker continua lendo `config/default.json` direto só para valores que não vêm no `job.json` (ex.: limiares do `analyze`); o override não se aplica a eles.
+  * Testes: `scripts/test-config-override.js` (11 casos). Suíte: 76/76.
+  * Validação ao vivo: pasta de dados com override (porta 37800, `auto_cleanup: false`) e sem `KARAOKE_PORT` → backend na 37800, `mode=portable`, `auto_cleanup=false`, disco reportado. Dev sem variáveis inalterado (3000, `auto_cleanup=true`, 12 músicas).
 
 ### `T5.3` — Worker congelado com PyInstaller
 * **Status:** `[ ] NÃO INICIADA`

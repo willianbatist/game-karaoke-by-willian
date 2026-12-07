@@ -6,10 +6,13 @@
   },
   "cache": {
     "max_size_gb": 10,
+    "auto_cleanup": true,
+    "min_free_mb": 500,
     "audio_format": "flac"
   },
   "worker": {
     "contract_version": 1,
+    "device": "auto",
     "separation_model": "UVR_MDXNET_KARA_2.onnx",
     "pitch_extractor": "pyin",
     "pitch_hop_seconds": 0.02,

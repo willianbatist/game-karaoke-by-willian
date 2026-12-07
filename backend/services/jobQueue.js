@@ -303,7 +303,7 @@ export function createJobQueue({
       options: {
         separation_model:
           effectiveConfig.worker?.separation_model ?? "UVR_MDXNET_KARA_2.onnx",
-        device: "auto",
+        device: effectiveConfig.worker?.device ?? "auto",
         pitch_extractor: effectiveConfig.worker?.pitch_extractor ?? "pyin",
         pitch_hop_seconds: Number(effectiveConfig.worker?.pitch_hop_seconds ?? 0.02),
         output_audio_format: effectiveConfig.cache?.audio_format ?? "flac",
