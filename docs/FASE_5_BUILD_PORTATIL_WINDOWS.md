@@ -1,0 +1,406 @@
+# Fase 5 — Build Portátil para Windows (pendrive, sem instalação)
+
+> Status das tasks: **somente neste arquivo** (fonte única). Painel de handoff e regras: `docs/TASKS.md`. Formatos: `docs/CONTRACTS.md`.
+
+**Referências:** `arquitetura-v2.1.md` (Seções 5.3, 5.4, 8.1, 12, 13), `CONTRACTS.md` §2 (contrato do worker) e §12 (escopo).
+**Objetivo:** gerar, com **um único comando**, uma pasta portátil `Karaoke/` (e um `.zip` dela) que roda em **qualquer Windows 10/11 de 64 bits, inclusive recém-formatado**, sem instalar WSL2, Node.js, Python, .NET, ffmpeg nem yt-dlp. A pasta pode viajar num pendrive e já carrega as músicas processadas no ambiente de desenvolvimento.
+
+> **Mudança de escopo:** `CONTRACTS.md` §12 e `TASKS.md` §2 listavam "empacotamento/instalador" como fora de escopo. Esta fase **libera apenas o empacotamento portátil para Windows**. Instalador (`Setup.exe`), auto-update, macOS/Linux empacotados e assinatura de código continuam fora de escopo.
+
+---
+
+## 1. Decisões Tomadas (e por quê)
+
+| # | Decisão | Motivo |
+| :-- | :--- | :--- |
+| D1 | **Versão portátil** (pasta + `.zip`), não instalador | Uso real é levar no pendrive e rodar em PCs diferentes, sem direitos de administrador |
+| D2 | **Frontend continua no `localhost`**, aberto no **Google Chrome** (Edge como reserva) | Nada muda na arquitetura do frontend; evita Electron (~200–300 MB de RAM a mais, relevante em PCs de 4 GB) |
+| D3 | Um **launcher nativo em C#** (`Karaoke.exe`) sobe o backend e abre o navegador | O usuário clica num único arquivo; o C# já é usado no projeto MicParaCaixa e publica executável *self-contained* (sem instalar .NET) |
+| D4 | O **retorno do microfone** do MicParaCaixa vira um modo do mesmo `Karaoke.exe` (`Karaoke.exe mic-monitor`), controlado pelo backend Node | Reaproveita o AudioGraph de baixa latência (o Web Audio no Chrome tem latência maior para *monitoring*); um só executável .NET economiza ~70 MB |
+| D5 | Worker Python **congelado com PyInstaller** (modo pasta, *onedir*) | Elimina Python/venv na máquina alvo; o contrato Node ⇄ worker (§5.3) não muda: só troca `python -m karaoke_worker` por `karaoke-worker.exe` |
+| D6 | `node.exe`, `ffmpeg.exe`, `ffprobe.exe` e `yt-dlp.exe` **oficiais, versões fixadas com SHA-256** | Binários autônomos; reprodutibilidade e integridade do download |
+| D7 | **Runtime do Visual C++ copiado para dentro da pasta** (*app-local*) | PCs formatados frequentemente não têm `msvcp140.dll`/`vcruntime140_1.dll`, exigidos por onnxruntime/numpy/scipy |
+| D8 | **Todos os dados ficam em `Karaoke\data\`** (cache, jogadores, histórico, logs) | Pendrive leva tudo junto; nada é gravado no PC hospedeiro (exceto temporários em `%TEMP%`) |
+| D9 | O build pode **embutir o cache e os dados do ambiente de dev** (`-IncludeCache`, `-IncludeData`) | O `manifest.json` só usa nomes de arquivo relativos; cada `backend/cache/<videoId>/` é autocontido e portátil |
+| D10 | **Build roda no Windows nativo**, não no WSL | PyInstaller não faz compilação cruzada Linux → Windows; o worker precisa de wheels Windows |
+| D11 | Separação continua com `UVR_MDXNET_KARA_2.onnx` (ONNX, leve) e **perfil `cpu` como padrão** no portátil; DirectML opcional por configuração | Funciona em qualquer máquina, inclusive i3 7ª geração / 4 GB; DirectML em GPU integrada fraca costuma ser instável ou mais lento |
+
+---
+
+## 2. Máquina-Alvo (requisitos mínimos)
+
+* Windows 10 versão **2004 (build 19041)** ou mais novo, ou Windows 11, **64 bits** (torch/onnxruntime não existem para 32 bits; o `.csproj` já mira `10.0.19041`).
+* Google Chrome **ou** Microsoft Edge (o Edge vem no Windows 10/11, então sempre há reserva).
+* Pendrive/disco em **exFAT ou NTFS** (FAT32 funciona: nenhum arquivo passa de 4 GB, mas é mais lento). Recomendado pendrive USB 3.0 e ≥ 8 GB.
+* Microfone liberado em *Configurações → Privacidade e segurança → Microfone → Permitir que aplicativos da área de trabalho acessem o microfone* (necessário para o `mic-monitor`; o Chrome pede a própria permissão uma vez por PC).
+* **Desempenho esperado em máquina fraca (i3 7ª geração, 4 GB):** jogar músicas já processadas é viável (desligar o vídeo do YouTube ajuda). **Preparar** músicas novas é lento (estimativa: vários minutos por música, a medir na T5.9). Por isso o cache embutido é importante.
+
+---
+
+## 3. Arquitetura da Versão Portátil
+
+```text
+                     usuário dá duplo clique
+                              │
+                              ▼
+┌──────────────────────── Karaoke.exe (C#, .NET self-contained) ────────────────────────┐
+│  modo launcher (padrão)                                                               │
+│   1. instância única (Mutex)          5. abre Chrome/Edge em http://127.0.0.1:<porta>   │
+│   2. resolve pastas (portable.flag)   6. ícone na bandeja: Abrir · Pasta de dados · Sair │
+│   3. define variáveis KARAOKE_*       7. Job Object: filhos morrem junto com o launcher │
+│   4. inicia runtime\node.exe e espera GET /api/health                                 │
+└───────────────┬───────────────────────────────────────────────────────────────────────┘
+                │ spawn (env KARAOKE_*)
+                ▼
+┌───────────── runtime\node.exe app\backend\server.js (Express, 127.0.0.1) ─────────────┐
+│  serve app\frontend\  ·  /api/*  ·  cache em data\cache  ·  jogadores em data\        │
+│  ProcessSupervisor ──spawn──► worker\karaoke-worker.exe run --job <job.json>          │
+│  MicMonitorService ─spawn──► Karaoke.exe mic-monitor   (JSON Lines stdin/stdout)      │
+│  youtubeSearchService ─────► bin\yt-dlp.exe                                           │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+                │
+                ▼
+   worker\karaoke-worker.exe ──► bin\yt-dlp.exe, bin\ffmpeg.exe, worker\models\*.onnx
+```
+
+O navegador é o mesmo de sempre: a captura do microfone para pontuação, o Web Audio e o relógio mestre continuam no frontend (arquitetura §6.C e §7). O `mic-monitor` **só** faz o retorno do microfone para a caixa/fone; ele **não** participa da pontuação.
+
+---
+
+## 4. Estrutura da Pasta Portátil
+
+```text
+Karaoke\                         ← raiz (pendrive ou qualquer pasta)
+├── Karaoke.exe                  ← único arquivo que o usuário abre
+├── portable.flag                ← presença = modo portátil (dados em .\data)
+├── LEIA-ME.txt                  ← requisitos, permissão de microfone, solução de problemas
+├── version.json                 ← versão do app, commit, data do build, versões das dependências
+├── runtime\
+│   └── node.exe                 ← Node.js oficial (zip win-x64), versão fixada
+├── app\
+│   ├── backend\                 ← sem cache/ e data/ (vão para .\data)
+│   ├── frontend\
+│   ├── config\                  ← default.json, compatibility-weights.json
+│   ├── scripts\lib\             ← só o que o backend importa em runtime
+│   ├── node_modules\            ← somente dependências de produção (express)
+│   └── package.json
+├── worker\
+│   ├── karaoke-worker.exe       ← PyInstaller onedir
+│   ├── _internal\               ← Python embutido, numpy, librosa, onnxruntime...
+│   ├── models\UVR_MDXNET_KARA_2.onnx (+ mdx_model_data.json, vr_model_data.json)
+│   ├── accelerator_profile.json ← {"profile":"cpu"} (ou "directml")
+│   └── msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll, ... (runtime VC++ app-local)
+├── bin\
+│   ├── ffmpeg.exe, ffprobe.exe
+│   └── yt-dlp.exe               ← atualizável no lugar (pasta gravável)
+└── data\                        ← TUDO que muda em uso fica aqui
+    ├── cache\<videoId>\         ← músicas processadas (embutidas pelo build ou novas)
+    ├── players.json, history.json, backups\
+    ├── config.override.json     ← ajustes do portátil (porta, limpeza de cache, device)
+    └── logs\launcher.log, backend.log
+```
+
+Tamanho estimado (a confirmar no primeiro build): `node.exe` ~80 MB · worker ~400–700 MB · ffmpeg+ffprobe ~150 MB · `Karaoke.exe` ~70 MB · modelos ~55 MB · cache atual ~470 MB (12 músicas). **Total ~1,2–1,6 GB.**
+
+---
+
+## 5. Contrato de Ambiente (variáveis `KARAOKE_*`)
+
+Hoje o código assume o layout de desenvolvimento: `scripts/lib/venvPaths.js` aponta para `worker/.venv`, `backend/utils/configLoader.js` fixa `CACHE_DIR = backend/cache` e `DATA_DIR = backend/data`, `worker/karaoke_worker/util/hardware.py` fixa `MODELS_DIR = worker/models`, e o worker procura `ffmpeg`/`yt-dlp` no `PATH` (`shutil.which`). Esta fase introduz um **contrato de ambiente** com precedência única:
+
+> **Precedência:** variável `KARAOKE_*` definida → layout de desenvolvimento atual (venv, `backend/cache`, PATH). Sem nenhuma variável definida, o comportamento de dev (WSL/Linux/Windows) **não muda**.
+
+| Variável | Quem lê | Valor no portátil | Fallback (dev) |
+| :--- | :--- | :--- | :--- |
+| `KARAOKE_MODE` | Node, worker | `portable` | `dev` |
+| `KARAOKE_APP_DIR` | Node | `<raiz>\app` | raiz do repo |
+| `KARAOKE_DATA_DIR` | Node | `<raiz>\data` | `backend/` (usa `backend/cache` e `backend/data`) |
+| `KARAOKE_CACHE_DIR` | Node | `<raiz>\data\cache` | `backend/cache` |
+| `KARAOKE_WORKER_CMD` | Node (`processSupervisor`, `health`) | `<raiz>\worker\karaoke-worker.exe` (sem `-m karaoke_worker`) | `worker/.venv/.../python` + `-m karaoke_worker` |
+| `KARAOKE_YTDLP` | Node e worker | `<raiz>\bin\yt-dlp.exe` | venv → PATH |
+| `KARAOKE_FFMPEG` / `KARAOKE_FFPROBE` | worker | `<raiz>\bin\ffmpeg.exe` / `ffprobe.exe` | PATH |
+| `KARAOKE_MODELS_DIR` | worker | `<raiz>\worker\models` | `worker/models` |
+| `KARAOKE_TEMP_DIR` | Node, worker | `%TEMP%\karaoke-<hash da raiz>` | `os.tmpdir()` |
+| `KARAOKE_MIC_MONITOR_CMD` | Node | `<raiz>\Karaoke.exe` + arg `mic-monitor` | ausente → recurso desabilitado (ou caminho do build de dev do C#) |
+| `KARAOKE_NODE` | worker (yt-dlp JS runtime) | `<raiz>\runtime\node.exe` | `node` no PATH |
+| `KARAOKE_PORT` | Node | da `config.override.json` | `config.server.port` |
+
+Regras:
+* **Nunca** gravar caminho absoluto em `manifest.json`, `players.json` ou `history.json` (a letra do pendrive muda a cada PC). O código atual já respeita isso; manter.
+* Os caminhos são resolvidos **uma vez** em módulos dedicados: `backend/utils/runtimePaths.js` (Node) e `worker/karaoke_worker/util/paths.py` (Python). Nenhum outro arquivo lê `process.env.KARAOKE_*` ou `os.environ["KARAOKE_*"]` diretamente.
+* O worker congelado (`sys.frozen == True`) calcula sua pasta base a partir de `sys.executable`, não de `__file__`.
+
+---
+
+## 6. Componentes e Detalhes Técnicos
+
+### 6.1 Launcher (`Karaoke.exe`, modo padrão)
+* **Projeto:** `native/Karaoke.Native/` (C#, `net10.0-windows10.0.19041.0`, `OutputType=WinExe`, sem janela de console). Publicação: `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true`. **Sem trimming** (quebra as projeções WinRT do AudioGraph).
+* **Sequência de inicialização:**
+  1. `Mutex` global `Local\KaraokeByWillian`. Se já existir instância, apenas abre o navegador na porta configurada e sai.
+  2. Raiz = pasta do `Karaoke.exe`. Se existir `portable.flag` → `data\` na raiz; senão → `%LOCALAPPDATA%\KaraokeByWillian\` (reserva para um futuro instalador; não é usado agora).
+  3. Testa se a pasta `data\` é gravável (pendrive protegido contra escrita → mensagem clara).
+  4. Lê a porta em `data\config.override.json` (padrão do portátil: **`37800`**, evitando conflito com dev servers na 3000). Se a porta estiver ocupada por outro programa, avisa e sai (não trocar de porta automaticamente: a permissão do microfone e o `localStorage` do Chrome são por origem, e mudar a porta perderia tudo).
+  5. Cria um **Job Object** do Windows com `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` e inicia `runtime\node.exe app\backend\server.js` dentro dele, com as variáveis da §5, `stdout/stderr` redirecionados para `data\logs\backend.log` (rotação simples: manter os 3 últimos). Assim, node, worker e mic-monitor morrem junto com o launcher, mesmo se ele travar.
+  6. Faz *polling* de `GET http://127.0.0.1:<porta>/api/health` (timeout total ~30 s). Falhou → mostra janela com as últimas linhas do log.
+  7. Abre o navegador (§6.2).
+  8. Fica na **bandeja do sistema** com menu: *Abrir karaokê* · *Abrir pasta de dados* · *Ver log* · *Sair*. *Sair* encerra o Job Object.
+* **`Karaoke.exe --selftest`**: executa sem abrir navegador nem bandeja; verifica `node.exe --version`, `ffmpeg -version`, `yt-dlp --version`, `karaoke-worker.exe doctor --json`, sobe o backend, chama `/api/health`, encerra e devolve código 0/≠0 com relatório em `data\logs\selftest.json`. Usado pelo build (T5.7) e pelo teste em máquina limpa (T5.8).
+
+### 6.2 Abertura do navegador
+Ordem de busca:
+1. Chrome: `HKCU` e depois `HKLM` em `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe` (valor padrão = caminho); depois `%ProgramFiles%\Google\Chrome\Application\chrome.exe`, `%ProgramFiles(x86)%\...` e `%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe`.
+2. Edge: mesmo esquema com `msedge.exe`.
+3. Navegador padrão: `Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })`.
+
+Argumentos: `--app=http://127.0.0.1:<porta>/` (janela sem barra de endereço, configurável em `config.override.json` → `launcher.app_window: true|false`). **Não** usar `--user-data-dir`: o perfil normal do usuário mantém o login do YouTube (arquitetura §6.C.1). Consequência conhecida: em cada PC novo o Chrome pede a permissão de microfone **uma vez**.
+
+### 6.3 Retorno do microfone (`Karaoke.exe mic-monitor`)
+Origem: protótipo `MicParaCaixa/Program.cs` (projeto local fora do repositório; AudioGraph, `QuantumSizeSelectionMode.LowestLatency`, tentativa em `AudioProcessing.Raw` com reserva em `Default`, categoria `Media` para não abaixar a música).
+
+Mudanças em relação ao protótipo:
+* Remover toda interação de console (`Console.ReadLine`, `ReadKey`, escolha por número).
+* Virar um **processo controlado por JSON Lines** (mesmo espírito do contrato do worker): comandos em `stdin`, eventos em `stdout`, logs livres em `stderr`. Um aplicativo `WinExe` lê/escreve normalmente `stdin/stdout` quando eles são redirecionados por quem o iniciou.
+* Ganho via `AudioDeviceInputNode.OutgoingGain`.
+
+Comandos (`stdin`, uma linha JSON por comando):
+```json
+{"cmd":"list_devices"}
+{"cmd":"start","input_label":"Microfone (USB Audio)","output_label":"Alto-falantes (Realtek)","gain":1.0}
+{"cmd":"set_gain","gain":0.8}
+{"cmd":"stop"}
+{"cmd":"quit"}
+```
+Eventos (`stdout`):
+```json
+{"event":"ready","protocol_version":1}
+{"event":"devices","inputs":[{"id":"...","label":"...","default":true}],"outputs":[...]}
+{"event":"started","mode":"raw","sample_rate":48000,"quantum_samples":480,"graph_latency_ms":10.0}
+{"event":"stopped"}
+{"event":"error","code":"ACCESS_DENIED|DEVICE_NOT_FOUND|GRAPH_FAILED|OUTPUT_FAILED","message":"..."}
+```
+* **Casamento de dispositivos por nome (label):** o `deviceId` do navegador é opaco e diferente do ID do Windows. O frontend envia o `label` escolhido em *Configurações → Áudio*; o `mic-monitor` procura por igualdade exata e, se não achar, por "contém" ignorando maiúsculas; se ainda não achar → `DEVICE_NOT_FOUND`.
+* **Backend:** novo `backend/services/micMonitorService.js` (processo único, iniciado sob demanda, encerrado ao parar) e rotas `GET /api/monitor/devices`, `POST /api/monitor/start`, `PATCH /api/monitor` (`gain`), `POST /api/monitor/stop`. Se `KARAOKE_MIC_MONITOR_CMD` não existir (Linux/WSL), as rotas respondem `501 MONITOR_UNSUPPORTED` e `/api/health` informa `mic_monitor: false`.
+* **Frontend:** em *Configurações → Áudio*, a opção "Retorno do microfone (monitoring)" já prevista na arquitetura §8.1 passa a usar o `mic-monitor` nativo quando `/api/health` indicar suporte; continua **desligado por padrão** e com aviso de microfonia ("use fone com fio").
+* **Convivência com a captura do navegador:** ambos abrem o mesmo microfone em modo compartilhado (WASAPI shared), o que o Windows permite. O `mic-monitor` não altera a captura usada para pontuação.
+
+### 6.4 Worker congelado (`karaoke-worker.exe`)
+* **Ferramenta:** PyInstaller, modo *onedir* (inicia mais rápido e é menos marcado por antivírus que *onefile*). Reserva: Nuitka (`--standalone`) se houver falso positivo persistente de antivírus.
+* **Arquivos novos:** `packaging/worker/entry.py` (chama `karaoke_worker.__main__.main()`), `packaging/worker/karaoke-worker.spec`, `worker/setup/requirements-win-portable.txt` (versões **fixadas** com `==`, geradas a partir de um venv Windows funcional).
+* **Coleta obrigatória no `.spec`** (pontos que costumam quebrar):
+  * `collect_all("audio_separator")` (traz `models.json`/dados internos do pacote);
+  * `collect_data_files("librosa")` e `collect_submodules("librosa")` (o librosa usa *lazy loading*);
+  * `collect_dynamic_libs("soundfile")` / dados `_soundfile_data` (traz `libsndfile.dll`);
+  * `collect_dynamic_libs("onnxruntime")`;
+  * numba/llvmlite (dependências do librosa): incluir e definir `NUMBA_CACHE_DIR=%KARAOKE_TEMP_DIR%\numba` no `entry.py`, porque a pasta do programa pode não ser gravável;
+  * `excludes` de pacotes pesados não usados (ex.: `matplotlib`, `tkinter`, `IPython`, testes do `torch`).
+* **torch:** o `audio-separator` importa `torch` mesmo para modelos ONNX. Usar a **build CPU** do torch (`--index-url https://download.pytorch.org/whl/cpu`). Avaliar no T5.3 se o tamanho final ficou aceitável; não incluir CUDA.
+* **Acelerador:** perfil padrão `cpu` (`onnxruntime`). Perfil `directml` (`onnxruntime-directml`, que também traz o provider de CPU) só se validado na T5.9; nunca os dois pacotes no mesmo build (arquitetura §12.2).
+* **Mudanças no código Python:**
+  * `util/paths.py`: resolve `WORKER_DIR`, `MODELS_DIR`, `PROFILE_FILE`, `FFMPEG`, `FFPROBE`, `YTDLP` seguindo a §5; `hardware.py`, `download.py`, `analyze.py`, `package.py` e `separate.py` passam a usar esse módulo em vez de `shutil.which`/`__file__`.
+  * `doctor --json` passa a reportar `mode` (`dev|portable`), `frozen: true|false` e os caminhos efetivos.
+* **yt-dlp e JavaScript:** versões recentes do yt-dlp exigem um runtime JS externo para o YouTube. Como o portátil já leva `node.exe`, passar `--js-runtimes node:<KARAOKE_NODE>` nas chamadas do yt-dlp (worker e `youtubeSearchService.js`). Confirmar a sintaxe exata na versão fixada no momento da implementação.
+
+### 6.5 Binários externos (`packaging/deps.json`)
+Arquivo versionado com, para cada dependência: `name`, `version`, `url`, `sha256`, `extract` (o que copiar). Fontes:
+* Node.js: `https://nodejs.org/dist/v<versão LTS>/node-v<versão>-win-x64.zip` → só `node.exe`.
+* ffmpeg: build estática *essentials* para Windows (gyan.dev ou BtbN) → `ffmpeg.exe`, `ffprobe.exe`.
+* yt-dlp: `yt-dlp.exe` do GitHub Releases oficial.
+* Runtime VC++: copiado do **VC++ Redistributable x64 instalado na máquina de build** (`%SystemRoot%\System32\msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll`), que a licença do Visual C++ permite redistribuir junto da aplicação. O script falha se não encontrar.
+
+Downloads ficam em `packaging/.downloads/` (ignorada no Git) e são reaproveitados entre builds; o SHA-256 é sempre verificado.
+
+### 6.6 Dados, configuração e cache no portátil
+* `backend/utils/configLoader.js`: `CACHE_DIR`/`DATA_DIR` passam a vir de `runtimePaths.js`; `loadDefaultConfig()` faz *merge* profundo de `config/default.json` com `<KARAOKE_DATA_DIR>/config.override.json` quando existir.
+* `config.override.json` padrão gerado pelo build:
+  ```json
+  {
+    "server": { "port": 37800 },
+    "cache": { "auto_cleanup": false, "max_size_gb": 50 },
+    "worker": { "device": "cpu" },
+    "launcher": { "app_window": true }
+  }
+  ```
+* **Limpeza LRU do cache:** adicionar a chave `cache.auto_cleanup` (padrão `true`, para manter o comportamento atual em dev). No portátil fica `false`: o pendrive não deve apagar músicas sozinho. Quando o espaço livre do volume ficar abaixo de ~500 MB, a UI avisa e oferece a limpeza manual (já prevista na arquitetura §11, "Disco cheio").
+* **Temporários de preparo (otimização, T5.10):** hoje o worker escreve direto em `cache/<videoId>/`. Num pendrive isso é lento. A otimização faz o job rodar em `KARAOKE_TEMP_DIR/<videoId>/` e, ao final, mover os arquivos finais para o cache (copiar e apagar, pois `rename` entre volumes falha com `EXDEV`). Opcional: só fazer se a medição da T5.9 mostrar ganho relevante.
+
+### 6.7 Comando de build (`build-portable.cmd`)
+Executado **no Windows**, na raiz do repositório:
+```powershell
+.\build-portable.cmd
+```
+Equivalente com parâmetros (o `.cmd` só chama o PowerShell com `-ExecutionPolicy Bypass`):
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build-portable.ps1 -IncludeCache -IncludeData -Zip
+```
+Também exposto como `npm run build:portable`.
+
+| Parâmetro | Padrão | Efeito |
+| :--- | :--- | :--- |
+| `-IncludeCache` | ligado no `.cmd` | Copia `backend/cache/*` com `status: "ready"` para `data\cache\` (valida cada manifest) |
+| `-IncludeData` | ligado no `.cmd` | Copia `players.json` e `history.json` (sem backups) para `data\` |
+| `-Variant full\|player` | `full` | `player` omite `worker\` (~600 MB a menos): só toca músicas já processadas |
+| `-Zip` | ligado no `.cmd` | Gera `dist\Karaoke-portable-<versão>.zip` |
+| `-Clean` | desligado | Apaga `dist\` e `packaging\build\` antes |
+| `-SkipSelfTest` | desligado | Pula o `Karaoke.exe --selftest` final |
+
+Etapas do script (falha na primeira etapa com erro, com mensagem clara):
+1. **Pré-requisitos da máquina de build** (só da máquina de build, nunca da máquina-alvo): Windows x64, Node ≥ 20, Python 3.12 do Windows (`py -3.12`), .NET SDK 10, VC++ Redistributable x64. Se o repositório estiver num caminho `\\wsl.localhost\...`, aborta com a instrução de usar o clone no Windows (§7).
+2. Lê a versão de `package.json` e o commit (`git rev-parse --short HEAD`).
+3. Baixa/verifica os binários de `packaging/deps.json`.
+4. Cria `packaging/build/venv-win` (se não existir ou se `requirements-win-portable.txt` mudou), instala os requisitos e o PyInstaller, executa o `.spec` → `worker\`.
+5. Copia `worker/models/` (se o modelo configurado não existir, baixa usando o mesmo mecanismo do `install.py`) e grava `accelerator_profile.json`.
+6. `dotnet publish` de `native/Karaoke.Native` → `Karaoke.exe`.
+7. Copia `backend/` (sem `cache/`, `data/`), `frontend/`, `config/`, `scripts/lib/`, `package.json`, `package-lock.json`; roda `npm ci --omit=dev` dentro de `app\`.
+8. Copia o runtime VC++ para `worker\`.
+9. Monta `data\` (cache/dados conforme parâmetros + `config.override.json`), `portable.flag`, `LEIA-ME.txt`, `version.json`.
+10. Executa `dist\Karaoke\Karaoke.exe --selftest`.
+11. Gera o `.zip` e imprime tamanho total e caminho.
+
+### 6.8 Teste em "computador formatado" (Windows Sandbox)
+O Windows 11 Pro tem o **Windows Sandbox**: uma instância limpa do Windows, descartada ao fechar, sem Node, Python, VC++ nem nada instalado. Ele reproduz um PC recém-formatado. Arquivo `packaging/sandbox/karaoke-test.wsb`:
+```xml
+<Configuration>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\dev\game-karaoke-by-willian\dist\Karaoke</HostFolder>
+      <SandboxFolder>C:\Karaoke</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <AudioInput>Enable</AudioInput>
+  <Networking>Enable</Networking>
+  <LogonCommand><Command>C:\Karaoke\Karaoke.exe</Command></LogonCommand>
+</Configuration>
+```
+(Ativar uma vez em *Ativar ou desativar recursos do Windows → Área Restrita do Windows*.) O Sandbox tem só o Edge, o que também testa a reserva do navegador.
+
+---
+
+## 7. Fluxo de Desenvolvimento (WSL2 → Windows)
+
+**Problema:** o repositório está no WSL2 (`/home/will/dev/game-karaoke-by-willian`), o protótipo do microfone está no Windows (OneDrive), e o produto final é Windows. Acessar `\\wsl.localhost\...` a partir do Windows é lento, o `cmd`/PowerShell não trabalham bem com caminho UNC como pasta atual, e o PyInstaller/`dotnet publish` precisam rodar no Windows.
+
+**Decisão:** o **clone principal passa a ser no Windows**, em `C:\dev\game-karaoke-by-willian` (fora do OneDrive, para não sincronizar `node_modules`, venvs e `dist`). O GitHub continua sendo a fonte de verdade entre os ambientes.
+
+Passos (T5.0):
+1. `git clone https://github.com/willianbatist/game-karaoke-by-willian C:\dev\game-karaoke-by-willian`.
+2. Copiar do WSL os dados ignorados pelo Git (`backend/cache`, `backend/data`, `worker/models`) com `robocopy \\wsl.localhost\Ubuntu\home\will\dev\game-karaoke-by-willian\backend\cache C:\dev\game-karaoke-by-willian\backend\cache /E`.
+3. Trazer o MicParaCaixa para dentro do repositório, em `native/Karaoke.Native/` (o protótipo original pode ficar no OneDrive como referência).
+4. Instalar no Windows (só na máquina de desenvolvimento): Node 20+ LTS, Python 3.12, .NET SDK 10, Git, e criar o venv de dev do worker com `py -3.12 worker\setup\install.py --accelerator cpu`. Colocar ffmpeg/yt-dlp no PATH ou rodar `npm run build:portable` uma vez (os binários baixados podem ser apontados via `KARAOKE_*`).
+5. Rodar `npm test` e `npm start` no Windows e validar o fluxo completo antes de começar a T5.1.
+6. Abrir a sessão do Claude Code em `C:\dev\game-karaoke-by-willian`: edição, testes, `dotnet` e PyInstaller rodam nativamente.
+
+O clone do WSL pode continuar existindo para testar o comportamento Linux (`git pull`), mas não é mais o principal. Commits só de um lugar por vez, para evitar conflito.
+
+---
+
+## 8. Tarefas
+
+### `T5.0` — Migrar o ambiente de desenvolvimento para Windows
+* **Status:** `[ ] NÃO INICIADA`
+* **Arquivos:** nenhum de código; `README.md` (seção "Desenvolvimento no Windows").
+* **Detalhes de Implementação:** §7.
+* **Critérios de Aceitação:** em `C:\dev\game-karaoke-by-willian`, `npm test` passa; `npm start` serve o jogo; uma música do cache copiado toca e pontua; uma música nova é preparada do início ao fim no Windows.
+* **Notas de Execução / Handoff:** —
+
+### `T5.1` — Contrato de ambiente e resolvedores de caminho
+* **Status:** `[ ] NÃO INICIADA`
+* **Arquivos:**
+  * `backend/utils/runtimePaths.js` (novo)
+  * `backend/utils/configLoader.js`, `scripts/lib/venvPaths.js`, `backend/services/processSupervisor.js`, `backend/routes/health.js`, `backend/routes/prepare.js`, `backend/services/youtubeSearchService.js`
+  * `worker/karaoke_worker/util/paths.py` (novo), `util/hardware.py`, `steps/download.py`, `steps/analyze.py`, `steps/package.py`, `steps/separate.py`
+  * `scripts/test-runtime-paths.js` (novo)
+* **Detalhes de Implementação:** §5 e §6.4 (mudanças no código Python). `processSupervisor` usa `KARAOKE_WORKER_CMD` **sem** `baseArgs` `-m karaoke_worker` quando definido. Remover a duplicação de resolução do yt-dlp entre `prepare.js` e `youtubeSearchService.js` (ambos passam a usar `runtimePaths`).
+* **Critérios de Aceitação:** sem variáveis `KARAOKE_*`, todos os testes atuais passam inalterados (dev no WSL e no Windows); com as variáveis, backend e worker usam exclusivamente os caminhos informados (teste automatizado com diretórios temporários).
+* **Notas de Execução / Handoff:** —
+
+### `T5.2` — Pasta de dados portátil, `config.override.json` e cache sem limpeza automática
+* **Status:** `[ ] NÃO INICIADA`
+* **Arquivos:** `backend/utils/configLoader.js`, `backend/services/cacheManager.js`, `config/default.json` (`cache.auto_cleanup: true`), `scripts/test-config-override.js` (novo)
+* **Detalhes de Implementação:** §6.6.
+* **Critérios de Aceitação:** *merge* profundo testado; com `auto_cleanup: false` nenhuma música é removida mesmo acima de `max_size_gb`; aviso de pouco espaço livre aparece em `/api/health`.
+* **Notas de Execução / Handoff:** —
+
+### `T5.3` — Worker congelado com PyInstaller
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.0`, `T5.1`
+* **Arquivos:** `packaging/worker/entry.py`, `packaging/worker/karaoke-worker.spec`, `worker/setup/requirements-win-portable.txt`
+* **Detalhes de Implementação:** §6.4.
+* **Critérios de Aceitação:** em pasta isolada (fora do repo, sem venv no PATH), `karaoke-worker.exe doctor --json` retorna `ok` com `frozen: true`; `karaoke-worker.exe run --job <job.json>` processa uma música completa (download → package) gerando FLACs e `pitch_map.json` equivalentes aos do dev; tamanho da pasta registrado nas notas.
+* **Notas de Execução / Handoff:** —
+
+### `T5.4` — Dependências binárias fixadas (`deps.json`)
+* **Status:** `[ ] NÃO INICIADA`
+* **Arquivos:** `packaging/deps.json`, `packaging/lib/Get-Dependencies.ps1`, `.gitignore` (`packaging/.downloads/`, `packaging/build/`, `dist/`)
+* **Detalhes de Implementação:** §6.5 e passagem de `--js-runtimes` ao yt-dlp (§6.4).
+* **Critérios de Aceitação:** download idempotente com verificação SHA-256 (hash errado → falha); busca e download pelo `yt-dlp.exe` empacotado funcionam usando o `node.exe` empacotado como runtime JS.
+* **Notas de Execução / Handoff:** —
+
+### `T5.5` — `mic-monitor` (a partir do MicParaCaixa) + rotas e opção no frontend
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.0`
+* **Arquivos:** `native/Karaoke.Native/` (`Program.cs` com seleção de modo, `MicMonitor/*.cs`), `backend/services/micMonitorService.js`, `backend/routes/monitor.js`, `backend/server.js`, `frontend/src/settings/*` (opção de retorno), `docs/CONTRACTS.md` (novo § do protocolo), `scripts/test-mic-monitor-service.js` (com processo falso, como o `fake-worker.js`)
+* **Detalhes de Implementação:** §6.3.
+* **Critérios de Aceitação:** em *Configurações → Áudio*, ligar o retorno faz a voz sair na saída escolhida com latência perceptivelmente menor que o *monitoring* do Web Audio (registrar `graph_latency_ms` nas notas); trocar o ganho funciona sem reiniciar; `ACCESS_DENIED` mostra a instrução de privacidade do Windows; no Linux/WSL a opção aparece desabilitada com o motivo.
+* **Notas de Execução / Handoff:** —
+
+### `T5.6` — Launcher (`Karaoke.exe`)
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.1`, `T5.2`
+* **Arquivos:** `native/Karaoke.Native/Launcher/*.cs`, ícone `native/Karaoke.Native/karaoke.ico`
+* **Detalhes de Implementação:** §6.1 e §6.2.
+* **Critérios de Aceitação:** duplo clique abre o jogo no Chrome (ou Edge, se não houver Chrome); segundo duplo clique só abre o navegador; *Sair* na bandeja encerra node, worker e mic-monitor (verificar no Gerenciador de Tarefas); matar o `Karaoke.exe` à força também encerra os filhos; `--selftest` retorna 0 numa pasta válida e ≠0 com relatório quando falta um binário.
+* **Notas de Execução / Handoff:** —
+
+### `T5.7` — Script de build (`build-portable.cmd` / `npm run build:portable`)
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.3`, `T5.4`, `T5.5`, `T5.6`
+* **Arquivos:** `build-portable.cmd`, `packaging/build-portable.ps1`, `packaging/portable/LEIA-ME.txt`, `packaging/portable/config.override.json`, `package.json` (script `build:portable`)
+* **Detalhes de Implementação:** §6.7.
+* **Critérios de Aceitação:** a partir de um clone limpo + cache copiado, `.\build-portable.cmd` gera `dist\Karaoke\` e o `.zip` sem intervenção manual; uma segunda execução reaproveita downloads e venv de build; músicas embutidas aparecem na Biblioteca do portátil.
+* **Notas de Execução / Handoff:** —
+
+### `T5.8` — Validação em máquina limpa (Windows Sandbox)
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.7`
+* **Arquivos:** `packaging/sandbox/karaoke-test.wsb`
+* **Detalhes de Implementação:** §6.8. Roteiro manual: abrir → permitir microfone no Edge → tocar uma música embutida → pontuar → preparar uma música nova → ligar o retorno do microfone → fechar pela bandeja.
+* **Critérios de Aceitação:** o roteiro completo funciona no Sandbox sem instalar nada; nenhum erro de DLL ausente; resultado registrado nas notas.
+* **Notas de Execução / Handoff:** —
+
+### `T5.9` — Validação em hardware fraco e pendrive
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.8`
+* **Detalhes de Implementação:** rodar a partir de pendrive num notebook i3 7ª geração / 4 GB / Windows 10. Medir: tempo de abertura até o jogo, RAM durante o jogo (com e sem vídeo), tempo e pico de RAM para preparar uma música de ~4 min, `graph_latency_ms` do mic-monitor. Testar `worker.device: "directml"` se houver GPU dedicada disponível em outro PC.
+* **Critérios de Aceitação:** números registrados nas notas; se preparar música travar a máquina ou passar de ~20 min, abrir task de "perfil leve" (hop maior no pYIN, segmentação na separação) antes de declarar a fase concluída.
+* **Notas de Execução / Handoff:** —
+
+### `T5.10` — (Opcional) Temporários de preparo fora do pendrive
+* **Status:** `[ ] NÃO INICIADA`
+* **Dependências:** `T5.9` (só fazer se a medição justificar)
+* **Arquivos:** `backend/services/jobQueue.js`, `backend/services/cacheManager.js`
+* **Detalhes de Implementação:** §6.6 (último item). O contrato do worker não muda: só o `workdir` do `job.json` passa a apontar para `KARAOKE_TEMP_DIR`.
+* **Critérios de Aceitação:** preparo a partir do pendrive mais rápido que o medido na T5.9; job interrompido continua retomável; nenhum resto em `%TEMP%` após sucesso ou cancelamento.
+* **Notas de Execução / Handoff:** —
+
+### `T5.11` — Documentação
+* **Status:** `[ ] NÃO INICIADA`
+* **Arquivos:** `README.md`, `docs/TASKS.md`, `docs/CONTRACTS.md` (§12 e protocolo do mic-monitor), `packaging/portable/LEIA-ME.txt`
+* **Critérios de Aceitação:** README explica como gerar o portátil e como desenvolver no Windows; LEIA-ME do portátil cobre requisitos, primeira execução, permissão de microfone, SmartScreen ("Mais informações → Executar assim mesmo") e onde ficam os dados.
+* **Notas de Execução / Handoff:** —
+
+---
+
+## 9. Riscos Conhecidos
+
+| Risco | Mitigação |
+| :--- | :--- |
+| Antivírus marca `karaoke-worker.exe` (PyInstaller) | Modo *onedir*; sem UPX; se persistir, Nuitka; documentar exceção no LEIA-ME |
+| SmartScreen avisa ao abrir `Karaoke.exe` sem assinatura | Documentado; vindo de pendrive (sem *Mark of the Web*) o aviso costuma nem aparecer; assinatura de código fora de escopo |
+| yt-dlp quebra por mudança do YouTube | `bin\` é gravável: `yt-dlp.exe -U` atualiza no próprio pendrive; manter `update-ytdlp` apontando para `KARAOKE_YTDLP` |
+| DLL ausente em PC formatado | Runtime VC++ app-local (D7) + teste no Windows Sandbox (T5.8) |
+| Porta ocupada no PC hospedeiro | Porta fixa pouco usada (37800), mensagem clara; alterável em `config.override.json` |
+| Pendrive removido com o jogo aberto | Escritas atômicas já existentes (`atomicJsonStore`); cache validado por manifest na reidratação |
+| Preparo lento em máquina fraca | Cache embutido; medição na T5.9; perfil leve se necessário |
+| Termos de uso/direitos (README, arquitetura §15) | Uso pessoal; o portátil não é publicado nem hospedado como serviço |

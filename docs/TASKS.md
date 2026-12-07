@@ -37,7 +37,7 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
 
 ### Regras de Escopo e Fidelidade (para não inventar)
 * **Implemente apenas o que a task e os documentos descrevem.** Se um detalhe não estiver na task, na arquitetura nem em `CONTRACTS.md`: escolha a opção **mais simples**, registre a decisão/dúvida em `Notas de Execução` e siga. Não crie rotas, campos, telas, opções ou dependências extras.
-* **Não implemente o que está fora de escopo** (`CONTRACTS.md` §12): modo Campeonato (só o placeholder), duetos, rede/multiusuário, SQLite, worker residente, saídas de áudio separadas por trilha, contas/autenticação, empacotamento.
+* **Não implemente o que está fora de escopo** (`CONTRACTS.md` §12): modo Campeonato (só o placeholder), duetos, rede/multiusuário, SQLite, worker residente, saídas de áudio separadas por trilha, contas/autenticação, empacotamento (exceto o build portátil para Windows da Fase 5).
 * **Segurança:** o app é de uso pessoal em `localhost`. Aplique **somente** as medidas descritas na arquitetura (bind em `127.0.0.1`, `validateVideoId`, proteção contra path traversal, `spawn` com array de argumentos, renderizar nomes/títulos como texto). Não adicione autenticação, CSP, rate limiting, validação de `Host`/`Origin` etc.
 * **Limiares e parâmetros** ficam em `config/` (valores marcados "inicial" são ponto de partida), nunca como constantes espalhadas.
 * **Se achar erro técnico nos documentos,** sinalize em `Notas de Execução` antes de contornar.
@@ -98,3 +98,21 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
 | `T4.5` | Telas de Fluxo Principal (Início, Busca, Preparo SSE, Pré-Jogo) | `T4.1`, `T4.2`, `T4.4` |
 | `T4.6` | Telas de Gestão (Biblioteca, Histórico/Rankings, Configurações Completas) | `T2.5`, `T4.5` |
 | `T4.7` | Polimento Final, Renderização Segura, Acessibilidade e Validação E2E do MVP | `T4.6` |
+
+### Fase 5 — Build Portátil para Windows (`docs/FASE_5_BUILD_PORTATIL_WINDOWS.md`)
+> Libera apenas o **empacotamento portátil para Windows**; instalador, auto-update e assinatura de código continuam fora de escopo.
+
+| ID | Tarefa | Dependências |
+| :--- | :--- | :--- |
+| `T5.0` | Migrar o ambiente de desenvolvimento para Windows (`C:\dev`) | — |
+| `T5.1` | Contrato de ambiente `KARAOKE_*` e resolvedores de caminho (Node e Python) | `T5.0` |
+| `T5.2` | Pasta de dados portátil, `config.override.json` e cache sem limpeza automática | `T5.1` |
+| `T5.3` | Worker congelado com PyInstaller (`karaoke-worker.exe`) | `T5.0`, `T5.1` |
+| `T5.4` | Dependências binárias fixadas (`packaging/deps.json`) | `T5.0` |
+| `T5.5` | `mic-monitor` (a partir do MicParaCaixa) + rotas `/api/monitor` e opção no frontend | `T5.0` |
+| `T5.6` | Launcher `Karaoke.exe` (Chrome/Edge, bandeja, Job Object, `--selftest`) | `T5.1`, `T5.2` |
+| `T5.7` | Script de build `build-portable.cmd` / `npm run build:portable` | `T5.3`, `T5.4`, `T5.5`, `T5.6` |
+| `T5.8` | Validação em máquina limpa (Windows Sandbox) | `T5.7` |
+| `T5.9` | Validação em hardware fraco e pendrive | `T5.8` |
+| `T5.10` | (Opcional) Temporários de preparo fora do pendrive | `T5.9` |
+| `T5.11` | Documentação (README, LEIA-ME do portátil, CONTRACTS) | `T5.7` |
