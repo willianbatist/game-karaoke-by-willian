@@ -5,6 +5,9 @@ worker/.venv/
 worker/models/
 worker/accelerator_profile.json
 scripts/spike-report.json
+packaging/build/
+packaging/.downloads/
+dist/
 __pycache__/
 *.pyc
 .env

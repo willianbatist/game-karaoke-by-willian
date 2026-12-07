@@ -7,6 +7,7 @@ Ponto de entrada CLI do Worker Python:
 import argparse
 import importlib
 import json
+import logging
 import signal
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ from karaoke_worker.contract import (
     ensure_within_workdir,
     load_and_validate_job,
 )
+from karaoke_worker.util import paths
 from karaoke_worker.util.events import (
     emit_done,
     emit_error,
@@ -115,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     # Reserva stdout exclusivamente para JSON Lines e redireciona bibliotecas para stderr
     redirect_library_stdout_to_stderr()
 
+    # ffmpeg/ffprobe resolvidos (KARAOKE_FFMPEG etc.) visíveis para bibliotecas que usam o PATH
+    paths.expose_binaries_on_path()
+
     # Trata encerramento gracioso (SIGTERM / SIGINT -> código 130)
     signal.signal(signal.SIGTERM, _handle_termination_signal)
     signal.signal(signal.SIGINT, _handle_termination_signal)
@@ -161,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_SUCCESS
         return EXIT_DATA_ERROR
     except Exception as exc:
+        # Traceback completo no stderr (logs livres); o evento JSON leva só o resumo
+        logging.getLogger("karaoke_worker").exception("Erro inesperado no worker")
         emit_error("UNEXPECTED_ERROR", str(exc), retryable=False)
         return EXIT_DEPENDENCY_ERROR
 

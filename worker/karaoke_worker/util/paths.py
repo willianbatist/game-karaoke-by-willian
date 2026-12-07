@@ -98,6 +98,29 @@ def ytdlp_bin() -> str | None:
     return _resolve_binary("KARAOKE_YTDLP", "yt-dlp")
 
 
+def expose_binaries_on_path() -> None:
+    """
+    Põe a pasta do ffmpeg/ffprobe resolvidos no início do PATH deste processo.
+    Bibliotecas como audio-separator e pydub chamam `ffmpeg` pelo nome (via PATH) e ignoram
+    KARAOKE_FFMPEG; no portátil o PC não tem ffmpeg instalado. Os arquivos precisam se chamar
+    ffmpeg(.exe)/ffprobe(.exe) para essas bibliotecas os acharem.
+    """
+    current = os.environ.get("PATH", "")
+    entries = [entry for entry in current.split(os.pathsep) if entry]
+    normalized = {os.path.normcase(os.path.normpath(entry)) for entry in entries}
+    extra: list[str] = []
+    for binary in (ffmpeg_bin(), ffprobe_bin()):
+        if not binary:
+            continue
+        folder = str(Path(binary).parent)
+        key = os.path.normcase(os.path.normpath(folder))
+        if key not in normalized:
+            normalized.add(key)
+            extra.append(folder)
+    if extra:
+        os.environ["PATH"] = os.pathsep.join(extra + entries)
+
+
 def describe() -> dict[str, str | None]:
     """Caminhos efetivos para o relatório do doctor."""
     return {

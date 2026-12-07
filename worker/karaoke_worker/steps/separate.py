@@ -62,6 +62,8 @@ def run(ctx: JobContext) -> None:
     try:
         from audio_separator.separator import Separator
     except Exception as exc:
+        # Traceback completo no stderr (logs livres) para diagnóstico; o evento leva só o resumo
+        logging.getLogger(__name__).exception("Falha ao importar audio-separator")
         raise DependencyWorkerError(
             f"Falha ao importar audio-separator: {exc}",
             code="SEPARATOR_IMPORT_ERROR",

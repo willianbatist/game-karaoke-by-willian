@@ -194,8 +194,12 @@ Eventos (`stdout`):
   * `collect_dynamic_libs("soundfile")` / dados `_soundfile_data` (traz `libsndfile.dll`);
   * `collect_dynamic_libs("onnxruntime")`;
   * numba/llvmlite (dependências do librosa): incluir e definir `NUMBA_CACHE_DIR=%KARAOKE_TEMP_DIR%\numba` no `entry.py`, porque a pasta do programa pode não ser gravável;
-  * `excludes` de pacotes pesados não usados (ex.: `matplotlib`, `tkinter`, `IPython`, testes do `torch`).
-* **torch:** o `audio-separator` importa `torch` mesmo para modelos ONNX. Usar a **build CPU** do torch (`--index-url https://download.pytorch.org/whl/cpu`). Avaliar no T5.3 se o tamanho final ficou aceitável; não incluir CUDA.
+  * `excludes` de pacotes pesados não usados (ex.: `matplotlib`, `tkinter`, `IPython`, testes do `torch`). **`torchvision` não pode ser excluído:** o `onnx2torch` (dependência do `audio-separator`) o importa no carregamento; e os `.pyd` dele (`_C_stable.pyd`, `image_stable.pyd`) são carregados por caminho e precisam ser listados explicitamente em `binaries`;
+  * as etapas (`karaoke_worker.steps.*`) entram como `hiddenimports` explícitos (são carregadas com `importlib`).
+* **torch:** o `audio-separator` importa `torch` mesmo para modelos ONNX. A wheel do PyPI para Windows (`torch==2.15.0`) já é só CPU (sem CUDA); tamanho final aceitável (ver notas da T5.3).
+* **Python do build:** 3.12 **≥ 3.12.1**. O 3.12.0 tem um bug em `code.replace()` (perde a marcação dos locais de compreensões *inlined*, PEP 709) que o PyInstaller dispara em todo módulo; o `scipy.stats` quebra no executável com `NameError: name 'obj' is not defined`. O `build-worker.ps1` recusa 3.12.0.
+* **Binários chamados por nome:** `audio-separator` e `pydub` executam `ffmpeg` pelo PATH, ignorando `KARAOKE_FFMPEG`. O worker põe a pasta do ffmpeg/ffprobe resolvidos no início do PATH do próprio processo (`paths.expose_binaries_on_path()`); por isso os arquivos precisam se chamar `ffmpeg.exe`/`ffprobe.exe`.
+* **Codificação:** o executável congelado escreve no pipe em cp1252; `util/events.py` força UTF-8 em stdout/stderr (o Node lê UTF-8).
 * **Acelerador:** perfil padrão `cpu` (`onnxruntime`). Perfil `directml` (`onnxruntime-directml`, que também traz o provider de CPU) só se validado na T5.9; nunca os dois pacotes no mesmo build (arquitetura §12.2).
 * **Mudanças no código Python:**
   * `util/paths.py`: resolve `WORKER_DIR`, `MODELS_DIR`, `PROFILE_FILE`, `FFMPEG`, `FFPROBE`, `YTDLP` seguindo a §5; `hardware.py`, `download.py`, `analyze.py`, `package.py` e `separate.py` passam a usar esse módulo em vez de `shutil.which`/`__file__`.
@@ -347,12 +351,21 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * Validação ao vivo: pasta de dados com override (porta 37800, `auto_cleanup: false`) e sem `KARAOKE_PORT` → backend na 37800, `mode=portable`, `auto_cleanup=false`, disco reportado. Dev sem variáveis inalterado (3000, `auto_cleanup=true`, 12 músicas).
 
 ### `T5.3` — Worker congelado com PyInstaller
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Dependências:** `T5.0`, `T5.1`
-* **Arquivos:** `packaging/worker/entry.py`, `packaging/worker/karaoke-worker.spec`, `worker/setup/requirements-win-portable.txt`
+* **Arquivos:** `packaging/worker/entry.py`, `packaging/worker/karaoke-worker.spec`, `packaging/worker/build-worker.ps1`, `worker/setup/requirements-win-portable.txt`, `worker/karaoke_worker/util/events.py`, `worker/karaoke_worker/util/paths.py`, `worker/karaoke_worker/__main__.py`, `worker/karaoke_worker/steps/separate.py`, `.gitignore`
 * **Detalhes de Implementação:** §6.4.
 * **Critérios de Aceitação:** em pasta isolada (fora do repo, sem venv no PATH), `karaoke-worker.exe doctor --json` retorna `ok` com `frozen: true`; `karaoke-worker.exe run --job <job.json>` processa uma música completa (download → package) gerando FLACs e `pitch_map.json` equivalentes aos do dev; tamanho da pasta registrado nas notas.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * Build: `powershell -File packaging\worker\build-worker.ps1 [-Clean] [-OutDir <pasta>]`. Cria o venv `packaging\build\venv-win` (`py -3.12`, recriado quando o SHA-256 de `requirements-win-portable.txt` muda), garante pip ≥ 24.2 (truststore; *bootstrap* com as raízes do Windows exportadas para PEM, nunca `--trusted-host`), instala as dependências fixadas + `pyinstaller==6.22.3` e gera `packaging\build\worker-dist\karaoke-worker\` com `accelerator_profile.json` (`cpu`, `frozen: true`). Tempo: ~125 s (venv já pronto); venv do zero leva alguns minutos a mais.
+  * `requirements-win-portable.txt`: `pip freeze` do venv de dev Windows, sem `yt-dlp` (vem como `.exe` na T5.4), `setuptools` e `wheel`.
+  * Tamanho: **749 MB** a pasta do worker; ~800 MB com `models\UVR_MDXNET_KARA_2.onnx`.
+  * Problemas encontrados e correções: (1) Python **3.12.0** quebra o `scipy` congelado (bug do `code.replace()`, ver §6.4): atualizado para 3.12.10 e o script recusa 3.12.0; (2) etapas não encontradas (`STEP_NOT_IMPLEMENTED`): `hiddenimports` explícitos a partir de `steps/*.py`; (3) acentos corrompidos no pipe (cp1252): UTF-8 forçado em `events.py`; (4) `audio-separator` sem ffmpeg no PATH: `paths.expose_binaries_on_path()` no início do `main()`; (5) `torchvision` necessário (`onnx2torch`) e seus `.pyd` incluídos explicitamente; (6) erros inesperados e falha de import do separador agora gravam o traceback completo no stderr.
+  * Aviso inofensivo no build: `tbb12.dll` não encontrada (dependência opcional do `tbbpool` do numba; o numba usa outra camada de *threading*).
+  * Validação em pasta isolada (`%TEMP%\karaoke-t53-iso`, layout do portátil: `worker\`, `app\config\`, `bin\` com ffmpeg/ffprobe/yt-dlp, `data\`, `tmp\`; PATH sem Python, venv, ffmpeg, Node e Git; tudo via `KARAOKE_*`): `doctor --json` ok com `mode: portable`, `frozen: true`, `python_version 3.12.10` e caminhos da pasta isolada. Job completo de `A9kTV-wpiWk` (199 s de áudio, CPU) em **86 s** (download 3 s, separação 72 s, pitch 10 s, análise + empacotamento 1 s), o mesmo tempo do dev.
+  * Equivalência com o dev: `pitch_map.json` com os mesmos 9914 frames, 100% de concordância voz/silêncio e 100% dos frames com voz a ≤ 0,1 semitom; FLACs com mesma duração/taxa; métricas de compatibilidade idênticas; status `ready`.
+  * Inicialização: **0,9 s** (`doctor`) com os arquivos já conhecidos pelo antivírus; **~36 s** na primeira execução de uma pasta recém-copiada (varredura do antivírus em ~750 MB). Isso se repete no primeiro uso em cada PC: o launcher (T5.6) deve mostrar "Preparando…" e não tratar a demora como erro.
+  * Suíte: 76/76.
 
 ### `T5.4` — Dependências binárias fixadas (`deps.json`)
 * **Status:** `[ ] NÃO INICIADA`

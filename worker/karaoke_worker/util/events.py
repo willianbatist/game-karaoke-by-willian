@@ -8,6 +8,15 @@ import logging
 import sys
 from typing import Any
 
+# O Node lê stdout/stderr como UTF-8. No Windows, quando o stdout é um pipe, o Python usa a
+# codificação do sistema (ex.: cp1252) — o executável congelado sempre — e os acentos das
+# mensagens chegariam corrompidos. Força UTF-8 nos dois canais.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 # Guarda a referência original do stdout exclusivamente para emitir eventos JSON
 _JSON_STDOUT = sys.stdout
 
