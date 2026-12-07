@@ -5,7 +5,6 @@ e detecta faixas já instrumentais para ativar o modo heurístico.
 
 import json
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -23,6 +22,7 @@ from karaoke_worker.steps import (
     is_step_completed,
     mark_step_completed,
 )
+from karaoke_worker.util import paths
 from karaoke_worker.util.events import emit_progress, emit_step_done, emit_warning
 
 SAMPLE_RATE = 22050
@@ -30,7 +30,7 @@ SAMPLE_RATE = 22050
 
 def _decode_mono_f32(audio_path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     """Decodifica qualquer arquivo de áudio em vetor float32 mono usando ffmpeg."""
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = paths.ffmpeg_bin()
     if ffmpeg_bin:
         cmd = [
             ffmpeg_bin,

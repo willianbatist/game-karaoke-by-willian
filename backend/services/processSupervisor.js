@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import readline from "node:readline";
-import { getVenvPaths, ROOT_DIR } from "../../scripts/lib/venvPaths.js";
+import { runtimePaths } from "../utils/runtimePaths.js";
 
 /**
  * Encerra o processo filho de forma compatível com Linux/macOS (SIGTERM) e Windows (taskkill).
@@ -50,10 +50,10 @@ function killChildProcess(child) {
  * Cria um supervisor configurável (permite injetar o fake-worker nos testes).
  */
 export function createProcessSupervisor(options = {}) {
-  const venvPaths = getVenvPaths();
-  const command = options.command ?? venvPaths.pythonBin;
-  const baseArgs = options.baseArgs ?? ["-m", "karaoke_worker"];
-  const cwd = options.cwd ?? ROOT_DIR;
+  // Padrão: KARAOKE_WORKER_CMD (exe congelado, sem `-m`) ou o Python do worker/.venv
+  const command = options.command ?? runtimePaths.worker.command;
+  const baseArgs = options.baseArgs ?? runtimePaths.worker.baseArgs;
+  const cwd = options.cwd ?? runtimePaths.worker.cwd;
   const defaultStepTimeoutMs = Number(options.stepTimeoutMs ?? 600 * 1000);
   const extraEnv = options.env ?? {};
 

@@ -4,16 +4,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { runtimePaths } from "./runtimePaths.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-export const ROOT_DIR = path.resolve(__dirname, "..", "..");
-export const CONFIG_DIR = path.join(ROOT_DIR, "config");
-export const FRONTEND_DIR = path.join(ROOT_DIR, "frontend");
-export const CACHE_DIR = path.join(ROOT_DIR, "backend", "cache");
-export const DATA_DIR = path.join(ROOT_DIR, "backend", "data");
+// Caminhos vêm do contrato de ambiente (runtimePaths.js); sem KARAOKE_* = layout do repositório.
+export const ROOT_DIR = runtimePaths.appDir;
+export const CONFIG_DIR = runtimePaths.configDir;
+export const FRONTEND_DIR = runtimePaths.frontendDir;
+export const CACHE_DIR = runtimePaths.cacheDir;
+export const DATA_DIR = runtimePaths.dataDir;
 
 const DEFAULT_SCORING_CONFIG = {
   heuristic: {

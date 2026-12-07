@@ -4,40 +4,9 @@
  */
 
 import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { AppError } from "../utils/errors.js";
+import { runtimePaths } from "../utils/runtimePaths.js";
 import { validateVideoId } from "../utils/security.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
-
-function resolveYtDlpCommand() {
-  if (process.env.YTDLP_BIN && fs.existsSync(process.env.YTDLP_BIN)) {
-    return { bin: process.env.YTDLP_BIN, prefixArgs: [] };
-  }
-
-  const isWin = process.platform === "win32";
-  const venvYtDlp = isWin
-    ? path.join(PROJECT_ROOT, "worker", ".venv", "Scripts", "yt-dlp.exe")
-    : path.join(PROJECT_ROOT, "worker", ".venv", "bin", "yt-dlp");
-
-  if (fs.existsSync(venvYtDlp)) {
-    return { bin: venvYtDlp, prefixArgs: [] };
-  }
-
-  const venvPython = isWin
-    ? path.join(PROJECT_ROOT, "worker", ".venv", "Scripts", "python.exe")
-    : path.join(PROJECT_ROOT, "worker", ".venv", "bin", "python");
-
-  if (fs.existsSync(venvPython)) {
-    return { bin: venvPython, prefixArgs: ["-m", "yt_dlp"] };
-  }
-
-  return { bin: "yt-dlp", prefixArgs: [] };
-}
 
 export function extractYouTubeVideoId(rawInput) {
   const value = String(rawInput || "").trim();
@@ -120,7 +89,7 @@ function isNetworkFailure(err) {
 }
 
 export function createYoutubeSearchService({ cacheManager, execRunner = defaultExecRunner } = {}) {
-  const { bin, prefixArgs } = resolveYtDlpCommand();
+  const { bin, prefixArgs } = runtimePaths.ytdlp;
 
   async function searchVideos(rawQuery, { limit = 10 } = {}) {
     const query = String(rawQuery || "").trim();

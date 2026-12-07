@@ -8,21 +8,17 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
-from pathlib import Path
 from typing import Any
 
 from karaoke_worker import CONTRACT_VERSION
+from karaoke_worker.util import paths
 
-# Caminhos calculados a partir de worker/karaoke_worker/util/hardware.py
-UTIL_DIR = Path(__file__).resolve().parent
-PACKAGE_DIR = UTIL_DIR.parent
-WORKER_DIR = PACKAGE_DIR.parent
-ROOT_DIR = WORKER_DIR.parent
-
-PROFILE_FILE = WORKER_DIR / "accelerator_profile.json"
-MODELS_DIR = WORKER_DIR / "models"
-DEFAULT_CONFIG_FILE = ROOT_DIR / "config" / "default.json"
+# Caminhos resolvidos pelo contrato de ambiente (util/paths.py); sem KARAOKE_* = layout do repo
+WORKER_DIR = paths.worker_dir()
+ROOT_DIR = paths.app_dir()
+PROFILE_FILE = paths.profile_file()
+MODELS_DIR = paths.models_dir()
+DEFAULT_CONFIG_FILE = paths.config_file()
 
 
 def get_installed_profile() -> str:
@@ -141,23 +137,10 @@ def resolve_execution_device(requested_device: str, installed_profile: str) -> s
 
 
 def check_binary_version(
-    binary_name: str,
+    resolved_path: str | None,
     version_args: list[str],
-    venv_bin_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Verifica se um executável externo (ffmpeg, yt-dlp) existe e retorna sua versão."""
-    resolved_path: str | None = None
-
-    if venv_bin_dir:
-        candidate = venv_bin_dir / binary_name
-        if candidate.exists():
-            resolved_path = str(candidate)
-        elif (venv_bin_dir / f"{binary_name}.exe").exists():
-            resolved_path = str(venv_bin_dir / f"{binary_name}.exe")
-
-    if not resolved_path:
-        resolved_path = shutil.which(binary_name)
-
     if not resolved_path:
         return {"ok": False, "version": ""}
 
@@ -195,20 +178,23 @@ def check_models() -> list[dict[str, Any]]:
 
 def build_doctor_report() -> dict[str, Any]:
     """Monta o relatório JSON completo conforme CONTRACTS.md §2.4."""
-    venv_bin_dir = Path(sys.executable).resolve().parent
     installed_profile = get_installed_profile()
     detected_profile = detect_hardware_accelerator()
     accel_test = test_accelerator(installed_profile)
 
-    ffmpeg_info = check_binary_version("ffmpeg", ["-version"])
-    ytdlp_info = check_binary_version("yt-dlp", ["--version"], venv_bin_dir=venv_bin_dir)
+    ffmpeg_info = check_binary_version(paths.ffmpeg_bin(), ["-version"])
+    ytdlp_info = check_binary_version(paths.ytdlp_bin(), ["--version"])
     models_info = check_models()
 
-    usage = shutil.disk_usage(ROOT_DIR)
+    disk_target = paths.data_dir()
+    usage = shutil.disk_usage(disk_target if disk_target.exists() else ROOT_DIR)
     disk_free_gb = round(usage.free / (1024**3), 1)
 
     return {
         "contract_version": CONTRACT_VERSION,
+        "mode": paths.mode(),
+        "frozen": paths.is_frozen(),
+        "paths": paths.describe(),
         "python_version": platform.python_version(),
         "accelerator_profile_installed": installed_profile,
         "accelerator_detected": detected_profile,

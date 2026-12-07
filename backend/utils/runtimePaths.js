@@ -1,0 +1,91 @@
+/**
+ * Contrato de ambiente do backend (FASE_5_BUILD_PORTATIL_WINDOWS.md §5).
+ *
+ * Único lugar do backend que lê variáveis `KARAOKE_*`. Precedência:
+ *   variável `KARAOKE_*` definida (não vazia) → layout de desenvolvimento (repo, worker/.venv, PATH).
+ * Sem nenhuma variável definida, o comportamento de desenvolvimento não muda.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { getVenvPaths, ROOT_DIR } from "../../scripts/lib/venvPaths.js";
+
+function readEnv(env, name) {
+  const value = env[name];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function readEnvPath(env, name) {
+  const value = readEnv(env, name);
+  return value ? path.resolve(value) : null;
+}
+
+function parsePort(value) {
+  if (value === null) return null;
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+/**
+ * Resolve todos os caminhos de runtime a partir de um ambiente (injetável nos testes).
+ */
+export function resolveRuntimePaths(env = process.env, options = {}) {
+  const exists = options.exists ?? fs.existsSync;
+  const venv = options.venvPaths ?? getVenvPaths();
+  const devRoot = options.devRoot ?? ROOT_DIR;
+
+  const mode = readEnv(env, "KARAOKE_MODE") === "portable" ? "portable" : "dev";
+  const appDir = readEnvPath(env, "KARAOKE_APP_DIR") ?? devRoot;
+  const explicitDataDir = readEnvPath(env, "KARAOKE_DATA_DIR");
+
+  // Dev: dados em backend/data e cache em backend/cache. Portátil: tudo sob KARAOKE_DATA_DIR.
+  const dataDir = explicitDataDir ?? path.join(appDir, "backend", "data");
+  const cacheDir =
+    readEnvPath(env, "KARAOKE_CACHE_DIR") ??
+    (explicitDataDir ? path.join(explicitDataDir, "cache") : path.join(appDir, "backend", "cache"));
+
+  const workerCmd = readEnvPath(env, "KARAOKE_WORKER_CMD");
+  const worker = workerCmd
+    ? { command: workerCmd, baseArgs: [], cwd: appDir }
+    : { command: venv.pythonBin, baseArgs: ["-m", "karaoke_worker"], cwd: appDir };
+
+  const ytdlp = resolveYtDlp(env, venv, exists);
+
+  const micMonitorCmd = readEnvPath(env, "KARAOKE_MIC_MONITOR_CMD");
+
+  return {
+    mode,
+    appDir,
+    configDir: path.join(appDir, "config"),
+    frontendDir: path.join(appDir, "frontend"),
+    dataDir,
+    cacheDir,
+    tempDir: readEnvPath(env, "KARAOKE_TEMP_DIR") ?? os.tmpdir(),
+    worker,
+    ytdlp,
+    nodeBin: readEnvPath(env, "KARAOKE_NODE") ?? process.execPath,
+    micMonitor: micMonitorCmd ? { command: micMonitorCmd, args: ["mic-monitor"] } : null,
+    port: parsePort(readEnv(env, "KARAOKE_PORT")),
+  };
+}
+
+/**
+ * yt-dlp: KARAOKE_YTDLP → YTDLP_BIN (legado) → venv/yt-dlp → venv/python -m yt_dlp → PATH.
+ */
+function resolveYtDlp(env, venv, exists) {
+  const explicit = readEnvPath(env, "KARAOKE_YTDLP");
+  if (explicit) return { bin: explicit, prefixArgs: [] };
+
+  const legacy = readEnvPath(env, "YTDLP_BIN");
+  if (legacy && exists(legacy)) return { bin: legacy, prefixArgs: [] };
+
+  if (venv.hasVenvYtdlp) return { bin: venv.ytdlpBin, prefixArgs: [] };
+  if (venv.hasVenv) return { bin: venv.pythonBin, prefixArgs: ["-m", "yt_dlp"] };
+  return { bin: "yt-dlp", prefixArgs: [] };
+}
+
+/** Caminhos do processo atual, resolvidos uma única vez na carga do módulo. */
+export const runtimePaths = resolveRuntimePaths();

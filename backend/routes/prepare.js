@@ -6,31 +6,13 @@
  */
 
 import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Router } from "express";
 import { AppError } from "../utils/errors.js";
+import { runtimePaths } from "../utils/runtimePaths.js";
 import { validateVideoId } from "../utils/security.js";
 
 const execFileAsync = promisify(execFile);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, "../..");
-
-/**
- * Localiza o executável yt-dlp do ambiente virtual do worker (ou do sistema como fallback).
- */
-function resolveYtDlpBinary() {
-  const candidates = [
-    path.join(PROJECT_ROOT, "worker", ".venv", "bin", "yt-dlp"),
-    path.join(PROJECT_ROOT, "worker", ".venv", "Scripts", "yt-dlp.exe"),
-  ];
-  for (const binPath of candidates) {
-    if (fs.existsSync(binPath)) return binPath;
-  }
-  return "yt-dlp";
-}
 
 /**
  * Busca metadados básicos de um vídeo específico via yt-dlp quando o cliente
@@ -38,11 +20,19 @@ function resolveYtDlpBinary() {
  */
 async function defaultFetchVideoMetadata(videoId) {
   try {
-    const ytDlpBin = resolveYtDlpBinary();
+    const { bin, prefixArgs } = runtimePaths.ytdlp;
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const { stdout } = await execFileAsync(
-      ytDlpBin,
-      ["--dump-single-json", "--no-playlist", "--no-warnings", "--skip-download", "--", url],
+      bin,
+      [
+        ...prefixArgs,
+        "--dump-single-json",
+        "--no-playlist",
+        "--no-warnings",
+        "--skip-download",
+        "--",
+        url,
+      ],
       { timeout: 6000, maxBuffer: 2 * 1024 * 1024 }
     );
 

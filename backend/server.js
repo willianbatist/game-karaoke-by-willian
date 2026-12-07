@@ -24,6 +24,7 @@ import { createProcessSupervisor } from "./services/processSupervisor.js";
 import { createYoutubeSearchService } from "./services/youtubeSearchService.js";
 import { CACHE_DIR, DATA_DIR, FRONTEND_DIR, loadDefaultConfig } from "./utils/configLoader.js";
 import { errorHandler, sendError } from "./utils/errors.js";
+import { runtimePaths } from "./utils/runtimePaths.js";
 
 /**
  * Cria e configura a instância do Express (aceita injeção de dependências nos testes).
@@ -157,7 +158,7 @@ export function createApp(overrides = {}) {
 export async function startServer() {
   const cfg = loadDefaultConfig();
   const host = "127.0.0.1"; // Segurança local: nunca expor em 0.0.0.0
-  const port = Number(cfg.server?.port ?? 3000);
+  const port = Number(runtimePaths.port ?? cfg.server?.port ?? 3000);
 
   const app = createApp({ config: cfg });
   const { cacheManager, jobQueue } = app.locals.services;

@@ -5,7 +5,7 @@
 
 import { execFile } from "node:child_process";
 import { Router } from "express";
-import { getVenvPaths, ROOT_DIR } from "../../scripts/lib/venvPaths.js";
+import { runtimePaths } from "../utils/runtimePaths.js";
 
 function runWorkerDoctor({ command, baseArgs, cwd, timeoutMs = 15000 }) {
   return new Promise((resolve) => {
@@ -39,10 +39,9 @@ function runWorkerDoctor({ command, baseArgs, cwd, timeoutMs = 15000 }) {
 }
 
 export function createHealthRouter({ cacheManager, doctorOptions = {} }) {
-  const venvPaths = getVenvPaths();
-  const command = doctorOptions.command ?? venvPaths.pythonBin;
-  const baseArgs = doctorOptions.baseArgs ?? ["-m", "karaoke_worker"];
-  const cwd = doctorOptions.cwd ?? ROOT_DIR;
+  const command = doctorOptions.command ?? runtimePaths.worker.command;
+  const baseArgs = doctorOptions.baseArgs ?? runtimePaths.worker.baseArgs;
+  const cwd = doctorOptions.cwd ?? runtimePaths.worker.cwd;
   const cacheTtlMs = Number(doctorOptions.cacheTtlMs ?? 10000);
 
   let cachedDoctor = null;
@@ -67,6 +66,7 @@ export function createHealthRouter({ cacheManager, doctorOptions = {} }) {
 
       return res.json({
         status: doctorOk ? "ok" : "degraded",
+        mode: runtimePaths.mode,
         uptime_seconds: Math.round(process.uptime()),
         cache: {
           root: cacheManager.cacheRoot,

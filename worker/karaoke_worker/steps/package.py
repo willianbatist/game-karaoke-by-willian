@@ -3,7 +3,6 @@ Etapa 5 (package): converte os stems para FLAC, finaliza manifest.json
 com status='ready' e remove arquivos temporários de workdir.
 """
 
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -15,6 +14,7 @@ from karaoke_worker.contract import (
     ensure_within_workdir,
 )
 from karaoke_worker.steps import is_step_completed, mark_step_completed
+from karaoke_worker.util import paths
 from karaoke_worker.util.events import emit_progress, emit_step_done
 
 
@@ -72,10 +72,10 @@ def run(ctx: JobContext) -> None:
         )
         return
 
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = paths.ffmpeg_bin()
     if not ffmpeg_bin:
         raise DependencyWorkerError(
-            "Executável 'ffmpeg' não encontrado no PATH.",
+            "Executável 'ffmpeg' não encontrado (KARAOKE_FFMPEG ou PATH).",
             code="FFMPEG_MISSING",
         )
 

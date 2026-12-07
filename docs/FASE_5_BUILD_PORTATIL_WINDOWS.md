@@ -113,8 +113,9 @@ Hoje o código assume o layout de desenvolvimento: `scripts/lib/venvPaths.js` ap
 | Variável | Quem lê | Valor no portátil | Fallback (dev) |
 | :--- | :--- | :--- | :--- |
 | `KARAOKE_MODE` | Node, worker | `portable` | `dev` |
-| `KARAOKE_APP_DIR` | Node | `<raiz>\app` | raiz do repo |
-| `KARAOKE_DATA_DIR` | Node | `<raiz>\data` | `backend/` (usa `backend/cache` e `backend/data`) |
+| `KARAOKE_APP_DIR` | Node, worker (`config/`) | `<raiz>\app` | raiz do repo |
+| `KARAOKE_WORKER_DIR` | worker (perfil do acelerador, base de `models\`) | `<raiz>\worker` | pasta do `.exe` congelado ou `worker/` do repo |
+| `KARAOKE_DATA_DIR` | Node, worker (espaço livre no doctor) | `<raiz>\data` | `backend/data` (dados) e `backend/cache` (cache) |
 | `KARAOKE_CACHE_DIR` | Node | `<raiz>\data\cache` | `backend/cache` |
 | `KARAOKE_WORKER_CMD` | Node (`processSupervisor`, `health`) | `<raiz>\worker\karaoke-worker.exe` (sem `-m karaoke_worker`) | `worker/.venv/.../python` + `-m karaoke_worker` |
 | `KARAOKE_YTDLP` | Node e worker | `<raiz>\bin\yt-dlp.exe` | venv → PATH |
@@ -299,7 +300,7 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
 ## 8. Tarefas
 
 ### `T5.0` — Migrar o ambiente de desenvolvimento para Windows
-* **Status:** `[~] EM ANDAMENTO`
+* **Status:** `[x] FINALIZADA`
 * **Arquivos:** nenhum de código; `README.md` (seção "Desenvolvimento no Windows").
 * **Detalhes de Implementação:** §7.
 * **Critérios de Aceitação:** em `C:\dev\game-karaoke-by-willian`, `npm test` passa; `npm start` serve o jogo; uma música do cache copiado toca e pontua; uma música nova é preparada do início ao fim no Windows.
@@ -311,11 +312,11 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * `npm start`: `/api/health` responde com worker ok (perfil `cpu`, yt-dlp, modelo); biblioteca com 11 músicas prontas; busca no YouTube ok; FLAC servido; frontend ok. Status `degraded` só porque **falta o ffmpeg no Windows**.
   * ffmpeg 9.1 instalado via `winget install --id Gyan.FFmpeg -e`; `/api/health` passa a `ok`.
   * Preparo de música nova de ponta a ponta no Windows (`A9kTV-wpiWk`, 199 s de áudio, CPU): **pronta em ~86 s** (separação ~65 s, pitch + análise + empacotamento ~10 s). Gerou FLACs, `pitch_map.json`, letra sincronizada e compatibilidade final `good`. Atenção: `GET /api/jobs/:id` devolve o estado no campo `state` (não `status`).
-  * **Pendente:** tocar e pontuar uma música no Chrome com microfone real (validação manual). MicParaCaixa ainda não foi trazido para `native/` (fica para a T5.5).
+  * Validação manual no Chrome (tocar e pontuar com microfone real) feita pelo usuário. MicParaCaixa ainda não foi trazido para `native/` (fica para a T5.5).
   * `worker/accelerator_profile.json` está versionado apesar do `.gitignore`; é específico de cada máquina (caminho do Python). Não commitar as mudanças locais dele.
 
 ### `T5.1` — Contrato de ambiente e resolvedores de caminho
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Arquivos:**
   * `backend/utils/runtimePaths.js` (novo)
   * `backend/utils/configLoader.js`, `scripts/lib/venvPaths.js`, `backend/services/processSupervisor.js`, `backend/routes/health.js`, `backend/routes/prepare.js`, `backend/services/youtubeSearchService.js`
@@ -323,7 +324,13 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * `scripts/test-runtime-paths.js` (novo)
 * **Detalhes de Implementação:** §5 e §6.4 (mudanças no código Python). `processSupervisor` usa `KARAOKE_WORKER_CMD` **sem** `baseArgs` `-m karaoke_worker` quando definido. Remover a duplicação de resolução do yt-dlp entre `prepare.js` e `youtubeSearchService.js` (ambos passam a usar `runtimePaths`).
 * **Critérios de Aceitação:** sem variáveis `KARAOKE_*`, todos os testes atuais passam inalterados (dev no WSL e no Windows); com as variáveis, backend e worker usam exclusivamente os caminhos informados (teste automatizado com diretórios temporários).
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * Node: `backend/utils/runtimePaths.js` (`resolveRuntimePaths(env, options)` puro + singleton `runtimePaths`). `configLoader.js` mantém os mesmos exports (`ROOT_DIR`, `CACHE_DIR`, `DATA_DIR`...) derivados dele. `processSupervisor`, `health`, `prepare`, `youtubeSearchService` e a porta do `server.js` usam `runtimePaths`; a resolução duplicada do yt-dlp em `prepare.js`/`youtubeSearchService.js` foi removida (`YTDLP_BIN` continua aceito como legado). `scripts/lib/venvPaths.js` continua sendo o fallback de dev e segue usado por `doctor.js`, `update-ytdlp.js` e `spike-benchmark.js` (ferramentas de dev; `update-ytdlp` será adaptado na T5.4).
+  * `/api/health` passou a incluir `mode` (`dev|portable`).
+  * Python: `worker/karaoke_worker/util/paths.py` (funções que leem o ambiente a cada chamada). Variável apontando para arquivo inexistente **não** cai no PATH (o doctor reporta ausência). Adicionadas `KARAOKE_WORKER_DIR` e o uso de `KARAOKE_APP_DIR`/`KARAOKE_DATA_DIR` pelo worker (tabela da §5 atualizada). `doctor --json` ganhou `mode`, `frozen` e `paths` (campos aditivos; registrar em `CONTRACTS.md` §2.4 na T5.11).
+  * Testes: `scripts/test-runtime-paths.js` (6 casos, inclusive processo Node real e `paths.py` no venv). Suíte: 65/65.
+  * Validação manual: backend + worker num ambiente portátil simulado (pasta temporária, porta 37800, ffmpeg/yt-dlp copiados para `bin\`, **ffmpeg removido do PATH**): health `ok`/`portable`, biblioteca e jogadores lidos da pasta de dados, busca via `bin\yt-dlp.exe`, etapa `download` do worker ok. Modo dev sem variáveis inalterado (porta 3000, `backend/cache`).
+  * `worker/accelerator_profile.json` removido do controle de versão (`git rm --cached`; já estava no `.gitignore`).
 
 ### `T5.2` — Pasta de dados portátil, `config.override.json` e cache sem limpeza automática
 * **Status:** `[ ] NÃO INICIADA`

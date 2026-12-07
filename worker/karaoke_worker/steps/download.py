@@ -4,9 +4,7 @@ extrai metadados e converte para source.wav via ffmpeg.
 """
 
 import json
-import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -22,18 +20,13 @@ from karaoke_worker.steps import (
     load_manifest,
     mark_step_completed,
 )
+from karaoke_worker.util import paths
 from karaoke_worker.util.events import emit_progress, emit_step_done
 
 
 def _resolve_ytdlp_binary() -> str:
-    """Localiza o executável yt-dlp dentro do venv ou no PATH do sistema."""
-    venv_bin = Path(sys.executable).resolve().parent
-    for candidate_name in ("yt-dlp", "yt-dlp.exe"):
-        candidate = venv_bin / candidate_name
-        if candidate.is_file():
-            return str(candidate)
-
-    found = shutil.which("yt-dlp")
+    """Localiza o yt-dlp: KARAOKE_YTDLP → venv → PATH (util/paths.py)."""
+    found = paths.ytdlp_bin()
     if found:
         return found
 
@@ -77,10 +70,10 @@ def run(ctx: JobContext) -> None:
         return
 
     ytdlp_bin = _resolve_ytdlp_binary()
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = paths.ffmpeg_bin()
     if not ffmpeg_bin:
         raise DependencyWorkerError(
-            "Executável 'ffmpeg' não encontrado no PATH.",
+            "Executável 'ffmpeg' não encontrado (KARAOKE_FFMPEG ou PATH).",
             code="FFMPEG_MISSING",
         )
 
