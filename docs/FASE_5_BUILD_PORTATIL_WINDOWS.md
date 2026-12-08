@@ -692,10 +692,21 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
 * **Notas de Execução / Handoff:** —
 
 ### `T5.11` — Documentação
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Arquivos:** `README.md`, `docs/TASKS.md`, `docs/CONTRACTS.md` (§12 e protocolo do mic-monitor), `packaging/portable/LEIA-ME.txt`
 * **Critérios de Aceitação:** README explica como gerar o portátil e como desenvolver no Windows; LEIA-ME do portátil cobre requisitos, primeira execução, permissão de microfone, SmartScreen ("Mais informações → Executar assim mesmo") e onde ficam os dados.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **README reescrito.** O anterior terminava no meio da instalação, desde a Fase 0. Agora tem:
+    * versão portátil: gerar (`build-portable.cmd`, parâmetros, tempos) e validar (Sandbox, `tools\Medir-desempenho.cmd`);
+    * desenvolvimento: requisitos Windows × Linux/macOS, instalação do worker, `npm install`, build do `Karaoke.exe` para o retorno do microfone, `npm run doctor`;
+    * a nota do antivírus com inspeção HTTPS (sem `--trusted-host`), rodar e testar (no PowerShell), estrutura de pastas e mapa da documentação.
+  * **LEIA-ME:**
+    * SmartScreen ("Mais informações → Executar assim mesmo") como 1º passo do primeiro uso;
+    * antivírus bloqueando o worker;
+    * internet só para músicas novas e para o vídeo;
+    * RAM e tempo de preparo medidos na T5.9;
+    * aviso para não deixar a pasta no OneDrive, como aconteceu na medição do notebook.
+  * **CONTRACTS:** §12 passa a citar a versão portátil como exceção ao "sem empacotamento". O novo §14 resume as regras da versão portátil que valem para todo o código. O protocolo do `mic-monitor` já estava no §13 (T5.5).
 
 ---
 

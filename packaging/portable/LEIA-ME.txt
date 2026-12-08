@@ -18,17 +18,26 @@ REQUISITOS
   • Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits
   • Google Chrome ou Microsoft Edge
   • Microfone (de preferência com fone de ouvido com fio)
+  • Internet só para buscar e preparar músicas novas; as que já vieram na
+    pasta tocam sem internet (o vídeo de fundo do YouTube precisa dela)
+  • Para preparar músicas novas: 4 GB de RAM já servem (num i3 de 7ª geração,
+    uma música de 4 min leva uns 10 min). Evite jogar enquanto prepara.
 
 PRIMEIRO USO EM UM COMPUTADOR
-  1. O navegador pede permissão para usar o microfone: clique em "Permitir".
+  1. Se aparecer a tela azul "O Windows protegeu o computador" (SmartScreen),
+     clique em "Mais informações" e depois em "Executar assim mesmo". O aviso
+     aparece porque o Karaoke.exe não tem assinatura digital paga. Costuma
+     aparecer só quando a pasta veio de um .zip baixado da internet.
+  2. O navegador pede permissão para usar o microfone: clique em "Permitir".
      Isso acontece uma vez em cada computador.
-  2. Para o "Retorno do microfone" (ouvir a própria voz nas caixas/fone), o
+  3. Para o "Retorno do microfone" (ouvir a própria voz nas caixas/fone), o
      Windows precisa liberar o microfone para apps da área de trabalho:
      Configurações > Privacidade e segurança > Microfone > ative
      "Permitir que aplicativos da área de trabalho acessem o microfone".
-  3. Na primeira abertura, o antivírus pode demorar alguns segundos examinando
+  4. Na primeira abertura, o antivírus pode demorar alguns segundos examinando
      os arquivos. Se o selo do topo mostrar "degradado", espere um pouco e
-     recarregue a página.
+     recarregue a página. Se o antivírus bloquear o karaoke-worker.exe, libere
+     a pasta Karaoke nele.
 
 ONDE FICAM OS DADOS
   Tudo fica na pasta "data", ao lado do Karaoke.exe:
@@ -38,6 +47,9 @@ ONDE FICAM OS DADOS
     data\logs\ ................. registros para diagnóstico
   Para levar para outro computador, copie a pasta Karaoke inteira.
   Nada é gravado no computador, exceto temporários na pasta %TEMP%.
+  Se copiar a pasta para o computador, evite a Área de Trabalho ou Documentos
+  quando estiverem no OneDrive: ele fica sincronizando tudo que o jogo grava.
+  Prefira o pendrive ou uma pasta como C:\Karaoke.
 
 PROBLEMAS COMUNS
   • "A porta 37800 já está em uso": outro programa está usando a porta. Feche-o

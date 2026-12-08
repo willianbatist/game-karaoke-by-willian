@@ -20,8 +20,8 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
   * `T5.8`: pronta para rodar no Windows Sandbox.
   * `T5.9`: 1ª medição no notebook alvo (i3-7020U, 4 GB), rodando do disco interno, não do pendrive. Música de 4 min pronta em **9,4 min**, sem travar (memória livre mínima de 127 MB); **perfil leve não é necessário**. Falta: rodar do pendrive, com o Karaoke fechado, para medir a abertura e a RAM com e sem vídeo (a ferramenta `tools\Medir-desempenho.cmd` já foi corrigida para caminhos com acento).
   * Ponto de parada nas notas de cada task.
-* **Próxima Task Recomendada:** rodar a T5.8 no Sandbox e terminar a T5.9 no notebook a partir do pendrive (a velocidade dele decide a T5.10). A `T5.11` (documentação) não depende delas e pode ser feita antes.
-* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.9)
+* **Próxima Task Recomendada:** rodar a T5.8 no Sandbox e terminar a T5.9 no notebook a partir do pendrive. A `T5.11` (documentação) está concluída. A `T5.10` só entra se o pendrive medido gravar a menos de ~5 MB/s.
+* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.9, T5.11)
 * **Bloqueios / Alertas de Contexto:**
   * O Windows Sandbox não está ativado na máquina de desenvolvimento. Ativar exige administrador e reinício, a cargo do usuário.
   * O clique em "Sair" na bandeja (T5.6) ainda precisa de conferência manual.

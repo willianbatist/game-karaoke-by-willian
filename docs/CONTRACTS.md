@@ -363,7 +363,7 @@ Os demais blocos (`cache`, `worker`, `audio`, `tolerances`) são os da T0.1. Tod
 
 ## 12. Fora de escopo (não implementar)
 
-Modo Campeonato (além do placeholder) · duetos · multiusuário em rede · SQLite · worker residente · roteamento de voz guia/instrumental para saídas distintas (`ARCHITECTURE.md` 8.4) · contas, autenticação ou qualquer hardening além do que a arquitetura descreve (o app é de uso pessoal em `localhost`) · empacotamento/instalador · telemetria.
+Modo Campeonato (além do placeholder) · duetos · multiusuário em rede · SQLite · worker residente · roteamento de voz guia/instrumental para saídas distintas (`ARCHITECTURE.md` 8.4) · contas, autenticação ou qualquer hardening além do que a arquitetura descreve (o app é de uso pessoal em `localhost`) · instalador ou qualquer empacotamento além da versão portátil para Windows da Fase 5 (§14) · telemetria.
 
 ---
 
@@ -435,3 +435,18 @@ Detalhes:
   * Depois de só listar dispositivos, ele encerra após 30 s ocioso.
   * Erro assíncrono ou morte do processo deixam o estado `running: false` e registram o motivo em `last_error`.
 * **Ligado/desligado** pertence ao backend: o retorno segue ligado ao trocar de tela no frontend.
+
+---
+
+## 14. Versão portátil para Windows `[DECISÃO Fase 5]`
+
+O contrato de ambiente (`KARAOKE_*`) fica em `FASE_5_BUILD_PORTATIL_WINDOWS.md` §5, e a estrutura da pasta portátil em §4. Pontos que valem para todo o código:
+
+* **Precedência:** variável `KARAOKE_*` definida → layout de desenvolvimento. Sem variáveis, o comportamento de dev não muda.
+* Só `backend/utils/runtimePaths.js` (Node) e `worker/karaoke_worker/util/paths.py` (Python) leem `KARAOKE_*`.
+* **Nenhum caminho absoluto** em `manifest.json`, `players.json` ou `history.json`: a letra do pendrive muda a cada PC.
+* `<pasta de dados>/config.override.json`, se existir, é mesclado por cima de `config/default.json` (merge profundo). Um override inválido só gera aviso, sem impedir a abertura. O override do portátil usa porta 37800 e desliga a limpeza automática do cache.
+* O launcher (`Karaoke.exe`) é dono do ciclo de vida do backend:
+  * Job Object com `KILL_ON_JOB_CLOSE`;
+  * `KARAOKE_STDIN_LIFELINE=1`: fechar o `stdin` do backend encerra o servidor de forma limpa;
+  * a prontidão é detectada consultando `GET /api/config`.
