@@ -12,7 +12,8 @@
     "doctor": "node scripts/doctor.js",
     "test": "node --test",
     "test:unit": "node --test scripts/test-*.js",
-    "test:doctor": "node scripts/doctor.js"
+    "test:doctor": "node scripts/doctor.js",
+    "build:portable": "build-portable.cmd"
   },
   "dependencies": {
     "express": "^5.3.0"

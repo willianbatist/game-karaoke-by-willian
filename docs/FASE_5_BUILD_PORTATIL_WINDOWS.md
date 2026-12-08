@@ -100,7 +100,20 @@ Karaoke\                         ← raiz (pendrive ou qualquer pasta)
     └── logs\launcher.log, backend.log
 ```
 
-Tamanho estimado (a confirmar no primeiro build): `node.exe` ~80 MB · worker ~400–700 MB · ffmpeg+ffprobe ~150 MB · `Karaoke.exe` ~70 MB · modelos ~55 MB · cache atual ~470 MB (12 músicas). **Total ~1,2–1,6 GB.**
+Tamanho medido no primeiro build (T5.7):
+
+| Item | Tamanho |
+| :--- | ---: |
+| `worker\` (com modelos e VC++) | 802 MB |
+| `bin\` | 233 MB |
+| `Karaoke.exe` | 135 MB |
+| `runtime\node.exe` | 95 MB |
+| `app\` | 3 MB |
+| `data\cache` (12 músicas) | 504 MB |
+| **Pasta total** | **1,77 GB** |
+| `.zip` | 1,0 GB |
+
+O `Karaoke.exe` saiu maior que os ~70 MB estimados porque leva WinForms e as projeções WinRT.
 
 ---
 
@@ -291,6 +304,7 @@ Também exposto como `npm run build:portable`.
 | `-Zip` | ligado no `.cmd` | Gera `dist\Karaoke-portable-<versão>.zip` |
 | `-Clean` | desligado | Apaga `dist\` e `packaging\build\` antes |
 | `-SkipSelfTest` | desligado | Pula o `Karaoke.exe --selftest` final |
+| `-RebuildWorker` | desligado | Refaz o worker congelado mesmo sem mudanças. Sem ele, o worker só é refeito quando muda o hash de `worker/karaoke_worker/**`, `requirements-win-portable.txt` ou `packaging/worker/*`, gravado em `packaging/build/worker-dist/.source.sha256`. |
 
 Etapas do script (falha na primeira etapa com erro, com mensagem clara):
 1. **Pré-requisitos da máquina de build** (só da máquina de build, nunca da máquina-alvo): Windows x64, Node ≥ 20, Python 3.12 do Windows (`py -3.12`), .NET SDK 10, VC++ Redistributable x64. Se o repositório estiver num caminho `\\wsl.localhost\...`, aborta com a instrução de usar o clone no Windows (§7).
@@ -304,6 +318,20 @@ Etapas do script (falha na primeira etapa com erro, com mensagem clara):
 9. Monta `data\` (cache/dados conforme parâmetros + `config.override.json`), `portable.flag`, `LEIA-ME.txt`, `version.json`.
 10. Executa `dist\Karaoke\Karaoke.exe --selftest`.
 11. Gera o `.zip` e imprime tamanho total e caminho.
+
+Detalhes da implementação (T5.7):
+* `dist\Karaoke\` é **recriada a cada build**. Não jogue a partir dela: copie para o pendrive.
+* **Músicas embutidas:** só entram as pastas do cache com:
+  * `manifest.json` válido;
+  * `status: "ready"`;
+  * `video_id` igual ao nome da pasta;
+  * todos os arquivos de `files` presentes.
+
+  Arquivos `*.tmp`/`*.part` ficam de fora. Pastas ignoradas aparecem no log, com o motivo.
+* Os logs do selftest (`data\logs`) são apagados antes do `.zip`.
+* O `.zip` é gravado entrada por entrada, com `/` nos nomes e `Karaoke/` na raiz. O `ZipFile` do .NET Framework pode gravar `\`, problema já visto na T5.4.
+* O `build-portable.cmd` chama o PowerShell com `-ExecutionPolicy Bypass` (só no processo), para rodar mesmo em máquinas com a política padrão `Restricted`. Com `RemoteSigned`, dá para chamar `powershell -File packaging\build-portable.ps1 ...` direto.
+* Chamadas a programas nativos não usam aspas duplas dentro de argumentos: o PowerShell 5.1 as remove.
 
 ### 6.8 Teste em "computador formatado" (Windows Sandbox)
 O Windows 11 Pro tem o **Windows Sandbox**: uma instância limpa do Windows, descartada ao fechar, sem Node, Python, VC++ nem nada instalado. Ele reproduz um PC recém-formatado. Arquivo `packaging/sandbox/karaoke-test.wsb`:
@@ -502,12 +530,36 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
     * no dev, fechar o `stdin` não derruba o servidor.
 
 ### `T5.7` — Script de build (`build-portable.cmd` / `npm run build:portable`)
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Dependências:** `T5.3`, `T5.4`, `T5.5`, `T5.6`
-* **Arquivos:** `build-portable.cmd`, `packaging/build-portable.ps1`, `packaging/portable/LEIA-ME.txt`, `packaging/portable/config.override.json`, `package.json` (script `build:portable`)
+* **Arquivos:** `build-portable.cmd`, `packaging/build-portable.ps1`, `packaging/portable/LEIA-ME.txt`, `packaging/portable/config.override.json`, `package.json` (script `build:portable`), `scripts/test-build-portable.js`
 * **Detalhes de Implementação:** §6.7.
 * **Critérios de Aceitação:** a partir de um clone limpo + cache copiado, `.\build-portable.cmd` gera `dist\Karaoke\` e o `.zip` sem intervenção manual; uma segunda execução reaproveita downloads e venv de build; músicas embutidas aparecem na Biblioteca do portátil.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **1º build** (`-IncludeCache -IncludeData -Zip`): 5 min 12 s.
+    * Downloads e venv de build já existiam, da T5.3/T5.4. O worker foi refeito porque ainda não havia o carimbo de hash.
+    * Ignorou `wzETNhFg_GE` (sem `manifest.json`) e embutiu 12 músicas (504 MB), `players.json` e `history.json`.
+    * Selftest todo `ok`.
+    * Pasta de 1,77 GB e `.zip` de 1,0 GB.
+  * **2º build:** 1 min 47 s. Downloads verificados pelo hash, worker reaproveitado, `npm ci` em 4 s. O resto é o `dotnet publish`, as cópias (~1,8 GB) e o `.zip`.
+  * **`.zip`:** 4.294 entradas, todas sob `Karaoke/` e nenhuma com `\`.
+  * **Portátil aberto pelo `Karaoke.exe` gerado:**
+    * `GET /api/songs` → 12 músicas;
+    * `instrumental.flac` servido (HTTP 200, 23,5 MB);
+    * 2 jogadores.
+
+    Ao matar o launcher, não sobrou processo.
+  * **Correção encontrada:** `py -3.12 -c '...print(".".join(...))'` falhava porque o PowerShell 5.1 remove as aspas duplas internas ao chamar programas nativos. Hoje a sonda usa `sys.version.split()[0]`.
+  * **Não validado:**
+    * O build a partir de um **clone limpo**: venv de build novo (download do torch etc.) e modelo baixado pelo `audio-separator`. O caminho existe no script (etapa 5 e `build-worker.ps1`), mas aqui tudo foi reaproveitado. Para exercitar: `build-portable.cmd -Clean` (refaz tudo, inclusive o venv).
+    * O `.cmd` em si: rodei o `.ps1` direto, com a política `RemoteSigned` do usuário. O `.cmd` só acrescenta `-ExecutionPolicy Bypass` e os parâmetros padrão.
+    * A variante `player`.
+  * **Testes:** `scripts/test-build-portable.js` (5 casos):
+    * `config.override.json` igual ao §6.6 e só com chaves conhecidas;
+    * marcadores e instruções do `LEIA-ME.txt`;
+    * `.cmd` com CRLF e parâmetros padrão;
+    * `.ps1` com BOM;
+    * `dist/` e `packaging/build/` ignorados.
 
 ### `T5.8` — Validação em máquina limpa (Windows Sandbox)
 * **Status:** `[ ] NÃO INICIADA`

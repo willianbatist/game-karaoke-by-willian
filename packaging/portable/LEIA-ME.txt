@@ -1,0 +1,55 @@
+KARAOKÊ LOCAL — versão portátil {{VERSION}} ({{VARIANT}})
+==========================================================
+
+COMO ABRIR
+  Dê dois cliques em Karaoke.exe. O jogo abre no Google Chrome (ou no Microsoft
+  Edge, se não houver Chrome). Nada é instalado no computador.
+
+  O Karaokê fica rodando no ícone do microfone na bandeja do Windows (perto do
+  relógio; às vezes escondido na setinha ^). Pelo botão direito no ícone:
+    • Abrir karaokê ........ abre a janela do jogo de novo
+    • Abrir pasta de dados . músicas, jogadores, histórico e logs
+    • Ver log .............. registro do servidor (útil quando algo dá errado)
+    • Sair ................. fecha TUDO. Use sempre que terminar de jogar.
+
+  Fechar só a janela do navegador NÃO fecha o Karaokê: use "Sair" no ícone.
+
+REQUISITOS
+  • Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits
+  • Google Chrome ou Microsoft Edge
+  • Microfone (de preferência com fone de ouvido com fio)
+
+PRIMEIRO USO EM UM COMPUTADOR
+  1. O navegador pede permissão para usar o microfone: clique em "Permitir".
+     Isso acontece uma vez em cada computador.
+  2. Para o "Retorno do microfone" (ouvir a própria voz nas caixas/fone), o
+     Windows precisa liberar o microfone para apps da área de trabalho:
+     Configurações > Privacidade e segurança > Microfone > ative
+     "Permitir que aplicativos da área de trabalho acessem o microfone".
+  3. Na primeira abertura, o antivírus pode demorar alguns segundos examinando
+     os arquivos. Se o selo do topo mostrar "degradado", espere um pouco e
+     recarregue a página.
+
+ONDE FICAM OS DADOS
+  Tudo fica na pasta "data", ao lado do Karaoke.exe:
+    data\cache\  ............... músicas já preparadas
+    data\players.json, history.json  jogadores e histórico
+    data\config.override.json .. ajustes (porta, limite do cache, janela do app)
+    data\logs\ ................. registros para diagnóstico
+  Para levar para outro computador, copie a pasta Karaoke inteira.
+  Nada é gravado no computador, exceto temporários na pasta %TEMP%.
+
+PROBLEMAS COMUNS
+  • "A porta 37800 já está em uso": outro programa está usando a porta. Feche-o
+    ou troque "port" em data\config.override.json (o navegador vai pedir a
+    permissão do microfone de novo).
+  • "Não consigo gravar em ...\data": o pendrive está travado contra escrita
+    ou sem espaço.
+  • "A pasta do Karaokê está incompleta": copie a pasta inteira de novo ou
+    extraia o .zip completo.
+  • Retorno do microfone com microfonia (apito): use fone de ouvido com fio ou
+    baixe o volume do retorno em Configurações > Áudio e Microfone.
+  • Preparar uma música nova é lento em computadores fracos (vários minutos).
+    As músicas que já vieram na pasta tocam na hora.
+  • Conferir a pasta: execute "Karaoke.exe --selftest" num Prompt de Comando
+    aberto nesta pasta; o resultado fica em data\logs\selftest.json.

@@ -1,0 +1,6 @@
+{
+  "server": { "port": 37800 },
+  "cache": { "auto_cleanup": false, "max_size_gb": 50 },
+  "worker": { "device": "cpu" },
+  "launcher": { "app_window": true }
+}
