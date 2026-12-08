@@ -265,7 +265,7 @@ Arquivo versionado com, para cada dependência: `name`, `version`, `url`, `sha25
 * Node.js: `https://nodejs.org/dist/v<versão LTS>/node-v<versão>-win-x64.zip` → só `node.exe`.
 * ffmpeg: build estática *essentials* para Windows (gyan.dev ou BtbN) → `ffmpeg.exe`, `ffprobe.exe`.
 * yt-dlp: `yt-dlp.exe` do GitHub Releases oficial.
-* Runtime VC++: copiado do **VC++ Redistributable x64 instalado na máquina de build** (`%SystemRoot%\System32\msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll`), que a licença do Visual C++ permite redistribuir junto da aplicação. O script falha se não encontrar.
+* Runtime VC++: copiado do **VC++ Redistributable x64 instalado na máquina de build** (`%SystemRoot%\System32\msvcp140*.dll`, `vcruntime140*.dll` — inclusive `vcruntime140_threads.dll`, exigido pelo `torch_cpu.dll` —, `concrt140.dll`, `vccorlib140.dll`, `vcomp140.dll`), que a licença do Visual C++ permite redistribuir junto da aplicação. O script falha se não encontrar. A lista exige VC++ ≥ 14.40 na máquina de build.
 
 Downloads ficam em `packaging/.downloads/` (ignorada no Git) e são reaproveitados entre builds; o SHA-256 é sempre verificado.
 
@@ -334,24 +334,39 @@ Detalhes da implementação (T5.7):
 * Chamadas a programas nativos não usam aspas duplas dentro de argumentos: o PowerShell 5.1 as remove.
 
 ### 6.8 Teste em "computador formatado" (Windows Sandbox)
-O Windows 11 Pro tem o **Windows Sandbox**: uma instância limpa do Windows, descartada ao fechar, sem Node, Python, VC++ nem nada instalado. Ele reproduz um PC recém-formatado. Arquivo `packaging/sandbox/karaoke-test.wsb`:
-```xml
-<Configuration>
-  <MappedFolders>
-    <MappedFolder>
-      <HostFolder>C:\dev\game-karaoke-by-willian\dist\Karaoke</HostFolder>
-      <SandboxFolder>C:\Karaoke</SandboxFolder>
-      <ReadOnly>false</ReadOnly>
-    </MappedFolder>
-  </MappedFolders>
-  <AudioInput>Enable</AudioInput>
-  <Networking>Enable</Networking>
-  <LogonCommand><Command>C:\Karaoke\Karaoke.exe</Command></LogonCommand>
-</Configuration>
-```
-(Ativar uma vez em *Ativar ou desativar recursos do Windows → Área Restrita do Windows*.) O Sandbox tem só o Edge, o que também testa a reserva do navegador.
+O Windows 11 Pro tem o **Windows Sandbox**: uma instância limpa do Windows, descartada ao fechar, sem Node, Python, VC++, Chrome nem nada instalado. Ele reproduz um PC recém-formatado e só tem o Edge, o que também testa a reserva do navegador.
 
----
+Para ativar uma vez: *Ativar ou desativar recursos do Windows → Área Restrita do Windows*. Exige administrador e reinício.
+
+Como fazer (T5.8):
+* **Passo a passo:** `packaging/sandbox/ROTEIRO.md`.
+* **Gerar o `.wsb`:** `npm run sandbox:wsb` (`scripts/make-sandbox-wsb.js`) gera `dist\karaoke-test.wsb`. O `.wsb` exige caminhos absolutos do computador, por isso é gerado e fica fora do Git. Mapeamentos:
+  * `dist\Karaoke` → `C:\KaraokeSrc` (somente leitura);
+  * `packaging\sandbox` → `C:\KaraokeTest` (somente leitura);
+  * `dist\sandbox-results` → `C:\Results` (gravável).
+
+  Também liga microfone e rede.
+* **`LogonCommand` → `sandbox-logon.cmd`**, numa janela visível:
+  1. copia a pasta para `C:\Karaoke`, como quem copia do pendrive;
+  2. roda `Karaoke.exe --selftest`;
+  3. abre o `Karaoke.exe`;
+  4. roda `sandbox-check.mjs` no `node.exe` da própria pasta.
+
+  O `sandbox-check.mjs` confere:
+  * backend e health, com tentativas extras porque o antivírus atrasa a 1ª execução;
+  * frontend;
+  * Biblioteca e áudio servido;
+  * navegador usado (lido do `launcher.log`);
+  * retorno do microfone com volume 0;
+  * **preparo de uma música nova** curta, buscada no YouTube.
+
+  Relatórios e logs voltam para `dist\sandbox-results\`.
+* **Depois, o roteiro manual:** permitir o microfone, tocar e pontuar, ligar o retorno e sair pela bandeja.
+* **Checagem estática de DLLs** (`packaging/sandbox/check_dll_imports.py`, com o `pefile` do venv de build), que roda também **em todo build** (etapa 9b):
+  * Lê as importações de todos os `.exe`/`.dll`/`.pyd` da pasta.
+  * Falha se alguma DLL do runtime VC++ não tiver cópia local que o carregador encontre. Contam como local a pasta do binário, `worker\`, `_internal\` e as pastas que os pacotes registram (`*.libs` do delvewheel e `torch\lib`).
+  * Falha também se alguma DLL não existir nem na pasta nem no System32.
+  * Não pega DLLs carregadas por caminho em tempo de execução: o Sandbox continua necessário.
 
 ## 7. Fluxo de Desenvolvimento (WSL2 → Windows)
 
@@ -562,12 +577,30 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
     * `dist/` e `packaging/build/` ignorados.
 
 ### `T5.8` — Validação em máquina limpa (Windows Sandbox)
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[~] EM ANDAMENTO` — tudo pronto e validado no host; falta rodar no Windows Sandbox, que **não está ativado** nesta máquina (exige administrador e reinício, a cargo do usuário).
 * **Dependências:** `T5.7`
-* **Arquivos:** `packaging/sandbox/karaoke-test.wsb`
+* **Arquivos:** `packaging/sandbox/` (`sandbox-logon.cmd`, `sandbox-check.mjs`, `check_dll_imports.py`, `ROTEIRO.md`), `scripts/make-sandbox-wsb.js` (gera `dist\karaoke-test.wsb`), `package.json` (`sandbox:wsb`), `packaging/deps.json`, `packaging/build-portable.ps1` (etapa 9b), `scripts/test-sandbox-config.js`
 * **Detalhes de Implementação:** §6.8. Roteiro manual: abrir → permitir microfone no Edge → tocar uma música embutida → pontuar → preparar uma música nova → ligar o retorno do microfone → fechar pela bandeja.
 * **Critérios de Aceitação:** o roteiro completo funciona no Sandbox sem instalar nada; nenhum erro de DLL ausente; resultado registrado nas notas.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **Ponto de parada:** ativar a *Área Restrita do Windows* e então:
+    1. `build-portable.cmd`;
+    2. `npm run sandbox:wsb`;
+    3. dois cliques em `dist\karaoke-test.wsb`;
+    4. seguir o `packaging/sandbox/ROTEIRO.md`;
+    5. registrar aqui o `dist\sandbox-results\sandbox-report.json` e o resultado do roteiro manual.
+  * **Bug encontrado e corrigido** (pela checagem estática de DLLs):
+    * O `torch_cpu.dll` importa `VCRUNTIME140_THREADS.dll`, que não estava na lista do VC++ do `deps.json`.
+    * Nesta máquina funcionava porque o VC++ está instalado no System32. Num PC formatado, o worker quebraria ao importar o torch (separação, ou seja, preparar músicas).
+    * Correção: `vcruntime140_threads.dll` foi adicionado ao `deps.json`, e o build passou a rodar a checagem e a falhar se faltar DLL do VC++.
+    * Resultado: 290 binários, 274 importações do VC++, todas com cópia local. Único aviso: `tbb12.dll`, opcional; o numba usa outra camada de threads, igual no dev.
+  * **`sandbox-check.mjs` validado no host** contra `dist\Karaoke`:
+    * health `ok` na 1ª tentativa;
+    * Biblioteca com 12 músicas e áudio servido (206);
+    * navegador: Chrome `--app`;
+    * retorno em WASAPI `raw-parcial`, 14 ms;
+    * música nova preparada de ponta a ponta pelo worker congelado: "Parabéns", 53 s de áudio, pronta em **46 s** em CPU.
+  * Build com a correção: 1 min 46 s.
 
 ### `T5.9` — Validação em hardware fraco e pendrive
 * **Status:** `[ ] NÃO INICIADA`

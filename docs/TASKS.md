@@ -15,11 +15,13 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
 > **INSTRUÇÃO OBRIGATÓRIA PARA AGENTES DE CÓDIGO:**
 > Sempre que iniciar, pausar, interromper ou concluir uma tarefa, atualize (a) o status da tarefa **no arquivo da respectiva fase** (única fonte de verdade dos status) e (b) este painel. Nunca deixe uma tarefa como `EM ANDAMENTO` sem registrar o ponto exato de parada em `Notas de Execução / Handoff`.
 
-* **Fase Atual:** Fase 0 — Fundação, Setup Cross-Platform e Spike do Worker de IA
-* **Task / Subtarefa em Execução:** `Nenhuma` (aguardando início da `T0.1`)
-* **Próxima Task Recomendada:** `T0.1`
-* **Última Atualização / Agente:** Planejamento inicial (revisado)
-* **Bloqueios / Alertas de Contexto:** Nenhum. O Spike (`T0.6`) é obrigatório antes da interface e **exige validação humana** (lista de músicas e avaliação auditiva).
+* **Fase Atual:** Fase 5 — Build Portátil para Windows (`docs/FASE_5_BUILD_PORTATIL_WINDOWS.md`)
+* **Task / Subtarefa em Execução:** `T5.8` `[~]`: pronta para rodar no Windows Sandbox, com `.wsb` gerado, checagens automáticas e roteiro manual. Ponto de parada nas notas da T5.8.
+* **Próxima Task Recomendada:** concluir a `T5.8` no Sandbox. A `T5.11` (documentação) não depende dela e pode ser feita antes.
+* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.8)
+* **Bloqueios / Alertas de Contexto:**
+  * O Windows Sandbox não está ativado na máquina de desenvolvimento. Ativar exige administrador e reinício, a cargo do usuário.
+  * O clique em "Sair" na bandeja (T5.6) ainda precisa de conferência manual.
 
 ---
 

@@ -15,7 +15,8 @@
     7. app\ (backend sem cache/data, frontend, config, scripts\lib) + npm ci --omit=dev.
     8. Runtime VC++ em worker\ (vem da etapa 3).
     9. data\ (cache e dados do dev conforme os parâmetros + config.override.json),
-       portable.flag, LEIA-ME.txt e version.json.
+       portable.flag, LEIA-ME.txt e version.json; depois confere as importações de DLLs
+       (packaging\sandbox\check_dll_imports.py): nenhuma DLL do VC++ pode vir só desta máquina.
    10. Karaoke.exe --selftest.
    11. .zip em dist\Karaoke-portable-<versão>.zip.
 
@@ -291,6 +292,15 @@ $versionInfo = [ordered]@{
   songs = $songs.Count
 }
 Write-Json (Join-Path $OutRoot 'version.json') $versionInfo
+
+# --- 9b. DLLs: nada do runtime VC++ pode depender do que está instalado nesta máquina ---
+$buildPython = Join-Path $BuildDir 'venv-win\Scripts\python.exe'
+if (Test-Path $buildPython) {
+  Write-Step 'Conferindo importações de DLLs (o que faltaria num Windows recém-formatado)'
+  Invoke-Checked $buildPython @('-X', 'utf8', (Join-Path $PSScriptRoot 'sandbox\check_dll_imports.py'), $OutRoot)
+} else {
+  Write-Info 'venv de build ausente (variante player sem worker): checagem de DLLs pulada'
+}
 
 # --- 10. Selftest ---------------------------------------------------------------------
 if (-not $SkipSelfTest) {
