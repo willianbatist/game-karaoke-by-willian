@@ -76,6 +76,8 @@ export function resolveRuntimePaths(env = process.env, options = {}) {
     nodeBin,
     micMonitor: micMonitorCmd ? { command: micMonitorCmd, args: ["mic-monitor"] } : null,
     port: parsePort(readEnv(env, "KARAOKE_PORT")),
+    // Launcher (FASE_5 §6.1): stdin fechado = pedido de saída limpa do backend.
+    stdinLifeline: readEnv(env, "KARAOKE_STDIN_LIFELINE") === "1",
   };
 }
 

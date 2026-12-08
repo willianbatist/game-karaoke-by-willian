@@ -2,7 +2,7 @@
 
   <!--
     Karaoke.exe — FASE_5_BUILD_PORTATIL_WINDOWS.md §6.1 e §6.3.
-    Modos: (sem argumento) launcher [T5.6] · mic-monitor · mic-latency.
+    Modos: (sem argumento) launcher (ou selftest) · mic-monitor · mic-latency.
     Sem trimming: quebra as projeções WinRT do AudioGraph (motor de reserva do mic-monitor).
   -->
   <PropertyGroup>
@@ -19,6 +19,20 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>
     <PublishTrimmed>false</PublishTrimmed>
+    <!-- Launcher: ícone na bandeja e diálogos (WinForms) -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>karaoke.ico</ApplicationIcon>
+    <Product>Karaokê</Product>
+    <Description>Karaokê local — launcher e retorno do microfone</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Os usings globais do WinForms conflitam com nomes do áudio (Timer etc.); o launcher os declara. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <!-- Gerado por tools/make_icon.py -->
+    <EmbeddedResource Include="karaoke.ico" LogicalName="Karaoke.Native.karaoke.ico" />
+    <None Remove="tools/**" />
+  </ItemGroup>
 
 </Project>

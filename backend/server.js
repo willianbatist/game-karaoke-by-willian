@@ -181,7 +181,38 @@ export async function startServer() {
     console.log(`Servidor Karaokê Local ativo em http://${host}:${port}`);
   });
 
+  if (runtimePaths.stdinLifeline) {
+    watchStdinLifeline(server, app.locals.services);
+  }
+
   return server;
+}
+
+/**
+ * Iniciado pelo Karaoke.exe (FASE_5 §6.1): quando o launcher fecha o stdin (Sair na bandeja),
+ * encerra o retorno do microfone, para de aceitar conexões e sai. Se demorar, o Job Object do
+ * launcher encerra tudo de qualquer forma.
+ */
+export function watchStdinLifeline(server, services, { stdin = process.stdin, exit = (code) => process.exit(code) } = {}) {
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    console.log("Launcher encerrou: desligando o servidor.");
+    try {
+      services?.micMonitorService?.shutdown();
+    } catch {
+      /* segue encerrando */
+    }
+    server.close(() => exit(0));
+    server.closeAllConnections?.(); // conexões keep-alive do navegador
+    setTimeout(() => exit(0), 1500).unref?.();
+  };
+  stdin.on("end", shutdown);
+  stdin.on("close", shutdown);
+  stdin.on("error", shutdown);
+  stdin.resume();
+  return shutdown;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

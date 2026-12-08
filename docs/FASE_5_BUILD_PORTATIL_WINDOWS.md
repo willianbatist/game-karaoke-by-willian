@@ -125,6 +125,7 @@ Hoje o código assume o layout de desenvolvimento: `scripts/lib/venvPaths.js` ap
 | `KARAOKE_MIC_MONITOR_CMD` | Node | `<raiz>\Karaoke.exe` + arg `mic-monitor` | ausente → no Windows, usa o build de dev `native/Karaoke.Native/bin/{Release,Debug}/net10.0-windows10.0.19041.0/Karaoke.exe` se existir; senão o recurso fica desabilitado |
 | `KARAOKE_NODE` | Node e worker (runtime JS do yt-dlp) | `<raiz>\runtime\node.exe` | Node: o próprio `process.execPath`; worker: o backend repassa `KARAOKE_NODE` ao processo do worker, senão `node` no PATH |
 | `KARAOKE_PORT` | Node | da `config.override.json` | `config.server.port` |
+| `KARAOKE_STDIN_LIFELINE` | Node | `1` (o launcher segura o `stdin` do backend; fechá-lo = saída limpa) | ausente → fechar o `stdin` não afeta o servidor |
 
 Regras:
 * **Nunca** gravar caminho absoluto em `manifest.json`, `players.json` ou `history.json` (a letra do pendrive muda a cada PC). O código atual já respeita isso; manter.
@@ -143,10 +144,24 @@ Regras:
   3. Testa se a pasta `data\` é gravável (pendrive protegido contra escrita → mensagem clara).
   4. Lê a porta em `data\config.override.json` (padrão do portátil: **`37800`**, evitando conflito com dev servers na 3000). Se a porta estiver ocupada por outro programa, avisa e sai (não trocar de porta automaticamente: a permissão do microfone e o `localStorage` do Chrome são por origem, e mudar a porta perderia tudo).
   5. Cria um **Job Object** do Windows com `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` e inicia `runtime\node.exe app\backend\server.js` dentro dele, com as variáveis da §5, `stdout/stderr` redirecionados para `data\logs\backend.log` (rotação simples: manter os 3 últimos). Assim, node, worker e mic-monitor morrem junto com o launcher, mesmo se ele travar.
-  6. Faz *polling* de `GET http://127.0.0.1:<porta>/api/health` (timeout total ~30 s). Falhou → mostra janela com as últimas linhas do log.
+  6. Faz *polling* de `GET http://127.0.0.1:<porta>/api/config` (timeout total 45 s). Esta rota é barata; o `/api/health` roda o *doctor* do worker, que leva segundos. Falhou → mostra janela com as últimas linhas do log.
   7. Abre o navegador (§6.2).
-  8. Fica na **bandeja do sistema** com menu: *Abrir karaokê* · *Abrir pasta de dados* · *Ver log* · *Sair*. *Sair* encerra o Job Object.
-* **`Karaoke.exe --selftest`**: executa sem abrir navegador nem bandeja; verifica `node.exe --version`, `ffmpeg -version`, `yt-dlp --version`, `karaoke-worker.exe doctor --json`, sobe o backend, chama `/api/health`, encerra e devolve código 0/≠0 com relatório em `data\logs\selftest.json`. Usado pelo build (T5.7) e pelo teste em máquina limpa (T5.8).
+  8. Fica na **bandeja do sistema** com menu: *Abrir karaokê* (também com duplo clique no ícone) · *Abrir pasta de dados* · *Ver log* · *Sair*.
+     * *Sair* fecha o `stdin` do node. Com `KARAOKE_STDIN_LIFELINE=1`, o backend desliga o retorno do microfone, fecha as conexões e sai com 0.
+     * Depois de 3 s, o launcher encerra o Job Object de qualquer forma.
+     * Se o backend morrer sozinho, aparece uma janela com as últimas linhas do log e a opção de abrir o log completo.
+* **`Karaoke.exe --selftest`**: executa sem abrir navegador nem bandeja. Usado pelo build (T5.7) e pelo teste em máquina limpa (T5.8).
+  * Verifica, nesta ordem:
+    * layout;
+    * se `data\` é gravável;
+    * `node.exe --version`, `ffmpeg -version`, `ffprobe -version` e `yt-dlp --version`;
+    * `karaoke-worker.exe doctor --json` (pulado na variante sem `worker\`);
+    * `Karaoke.exe mic-monitor` respondendo `ready`.
+  * Depois sobe o backend numa **porta livre qualquer**, para não disputar a do jogo, e chama `/api/health`. Exige `mode=portable` e `status=ok` (sem worker, aceita `degraded`). Em seguida encerra.
+  * Devolve código 0 ou 1 e grava o relatório em `data\logs\selftest.json`, também impresso no stdout.
+  * Como o `Karaoke.exe` é `WinExe`, um terminal não espera por ele. No PowerShell, use `Start-Process -Wait -PassThru` ou redirecione a saída.
+* **Ícone:** `native/Karaoke.Native/karaoke.ico`, gerado por `tools/make_icon.py` com o Pillow do venv do worker. É o ícone do `.exe` e da bandeja (recurso embutido).
+* **Bandeja e diálogos** usam WinForms (`UseWindowsForms`) numa thread STA própria. O `Main` continua MTA por causa do áudio do `mic-monitor`.
 
 ### 6.2 Abertura do navegador
 Ordem de busca:
@@ -459,12 +474,32 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
     Suíte: 89/89 (no PowerShell; no Git Bash, 3 asserções acentuadas de `test-deps.js` falham pela *code page* do console, sem relação com a T5.5).
 
 ### `T5.6` — Launcher (`Karaoke.exe`)
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[x] FINALIZADA`
 * **Dependências:** `T5.1`, `T5.2`
-* **Arquivos:** `native/Karaoke.Native/Launcher/*.cs`, ícone `native/Karaoke.Native/karaoke.ico`
+* **Arquivos:** `native/Karaoke.Native/Launcher/*.cs` (`LauncherApp`, `PortableLayout`, `BackendProcess`, `JobObject`, `BrowserLauncher`, `SelfTest`, `LauncherLog`), `Program.cs`, `Karaoke.Native.csproj`, ícone `native/Karaoke.Native/karaoke.ico` + `tools/make_icon.py`, `backend/server.js` (`watchStdinLifeline`), `backend/utils/runtimePaths.js` (`stdinLifeline`), `scripts/test-launcher-lifeline.js`
 * **Detalhes de Implementação:** §6.1 e §6.2.
 * **Critérios de Aceitação:** duplo clique abre o jogo no Chrome (ou Edge, se não houver Chrome); segundo duplo clique só abre o navegador; *Sair* na bandeja encerra node, worker e mic-monitor (verificar no Gerenciador de Tarefas); matar o `Karaoke.exe` à força também encerra os filhos; `--selftest` retorna 0 numa pasta válida e ≠0 com relatório quando falta um binário.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **Teste numa pasta portátil montada à mão** em `%TEMP%`, com as peças da T5.3/T5.4 e o build Release do `Karaoke.exe` (a montagem automática é a T5.7). Resultados:
+    * **`--selftest`** → código 0 em 50 s. O *doctor* do worker congelado levou **40 s na 1ª execução**: o antivírus examina os ~760 MB recém-copiados. O doctor do `/api/health` logo depois levou 2,9 s.
+    * **Sem `bin\yt-dlp.exe`** → código 1, com `yt_dlp: não encontrado` e `backend_health: status=degraded` no relatório.
+    * **Duplo clique:**
+      * backend pronto em ~0,55 s;
+      * Chrome aberto com `--app` (janela "Karaokê Local");
+      * do clique até o backend responder, 0,67 s.
+    * **2º duplo clique** → só abre o navegador e sai em 0,16 s. Continua um único launcher.
+    * **Matar o `Karaoke.exe` à força**, com o retorno do microfone ligado → node, `Karaoke.exe mic-monitor` e conhost encerrados na hora; a porta fica livre.
+    * **Porta 37800 ocupada** → aviso e saída, sem iniciar o node.
+    * **Sem `runtime\node.exe`** → janela "A pasta do Karaokê está incompleta. Faltam: runtime\node.exe".
+  * **Porta ocupada:** a checagem é um *bind* de teste em `127.0.0.1`, que é instantâneo. A 1ª versão usava *connect*, e um *connect* numa porta fechada no Windows custava ~400 ms na abertura.
+  * **Não validado aqui:**
+    * O clique real em *Sair* na bandeja: o controle do computador só permitia clique esquerdo. O caminho de código é o mesmo `BackendProcess.Stop` que o `--selftest` usa, e o log do backend registrou "Launcher encerrou: desligando o servidor.". Falta conferir no Gerenciador de Tarefas.
+    * A reserva Edge/navegador padrão: esta máquina tem Chrome.
+  * **Risco para T5.8/T5.9:** o `/api/health` dá 15 s ao *doctor* do worker. No primeiro uso num PC novo (40 s medidos aqui), o primeiro *health* pode sair `degraded` até o antivírus terminar. Medir na T5.8 e, se preciso, aumentar o timeout no modo portátil.
+  * **Testes:** `scripts/test-launcher-lifeline.js`, 3 casos:
+    * a variável `KARAOKE_STDIN_LIFELINE`;
+    * o backend real sai com código 0 ao fechar o `stdin`, mesmo com conexão keep-alive aberta;
+    * no dev, fechar o `stdin` não derruba o servidor.
 
 ### `T5.7` — Script de build (`build-portable.cmd` / `npm run build:portable`)
 * **Status:** `[ ] NÃO INICIADA`
