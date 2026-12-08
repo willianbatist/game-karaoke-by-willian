@@ -216,6 +216,8 @@ Copy-Tree (Join-Path $RepoDir 'frontend') (Join-Path $appDir 'frontend')
 Copy-Tree (Join-Path $RepoDir 'config') (Join-Path $appDir 'config')
 Copy-Tree (Join-Path $RepoDir 'scripts\lib') (Join-Path $appDir 'scripts\lib')
 Copy-Item (Join-Path $RepoDir 'package.json'), (Join-Path $RepoDir 'package-lock.json') $appDir
+# Ferramenta de medição (T5.9): tools\Medir-desempenho.cmd roda com o node.exe da pasta
+Copy-Tree (Join-Path $PSScriptRoot 'bench') (Join-Path $OutRoot 'tools')
 
 Write-Step 'Instalando dependências de produção (npm ci --omit=dev)'
 Invoke-Checked $npmCmd @('ci', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline', '--loglevel=error') -WorkDir $appDir

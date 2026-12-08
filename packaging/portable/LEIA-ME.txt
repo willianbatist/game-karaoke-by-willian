@@ -51,5 +51,7 @@ PROBLEMAS COMUNS
     baixe o volume do retorno em Configurações > Áudio e Microfone.
   • Preparar uma música nova é lento em computadores fracos (vários minutos).
     As músicas que já vieram na pasta tocam na hora.
+  • Medir o desempenho deste computador: feche o Karaoke e dê dois cliques em
+    tools\Medir-desempenho.cmd (relatório em data\logs\bench-*.json).
   • Conferir a pasta: execute "Karaoke.exe --selftest" num Prompt de Comando
     aberto nesta pasta; o resultado fica em data\logs\selftest.json.

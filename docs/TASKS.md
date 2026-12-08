@@ -16,12 +16,17 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
 > Sempre que iniciar, pausar, interromper ou concluir uma tarefa, atualize (a) o status da tarefa **no arquivo da respectiva fase** (única fonte de verdade dos status) e (b) este painel. Nunca deixe uma tarefa como `EM ANDAMENTO` sem registrar o ponto exato de parada em `Notas de Execução / Handoff`.
 
 * **Fase Atual:** Fase 5 — Build Portátil para Windows (`docs/FASE_5_BUILD_PORTATIL_WINDOWS.md`)
-* **Task / Subtarefa em Execução:** `T5.8` `[~]`: pronta para rodar no Windows Sandbox, com `.wsb` gerado, checagens automáticas e roteiro manual. Ponto de parada nas notas da T5.8.
-* **Próxima Task Recomendada:** concluir a `T5.8` no Sandbox. A `T5.11` (documentação) não depende dela e pode ser feita antes.
-* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.8)
+* **Task / Subtarefa em Execução:** `T5.8` `[~]` e `T5.9` `[~]`, ambas esperando execução pelo usuário fora desta máquina.
+  * `T5.8`: pronta para rodar no Windows Sandbox.
+  * `T5.9`: ferramenta `tools\Medir-desempenho.cmd` na pasta portátil e medições locais feitas. Preparo de 4 min: 126 s com 12 threads e 255 s com 4. Pico do worker: ~2,5 GB.
+  * Ponto de parada nas notas de cada task.
+* **Próxima Task Recomendada:** rodar a T5.8 no Sandbox e a T5.9 no notebook fraco (a T5.9 decide se é preciso um "perfil leve" e a T5.10). A `T5.11` (documentação) não depende delas e pode ser feita antes.
+* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.9)
 * **Bloqueios / Alertas de Contexto:**
   * O Windows Sandbox não está ativado na máquina de desenvolvimento. Ativar exige administrador e reinício, a cargo do usuário.
   * O clique em "Sair" na bandeja (T5.6) ainda precisa de conferência manual.
+  * Risco da T5.9: o pico de ~2,5 GB do worker num notebook de 4 GB. Se travar, a alavanca medida é `chunk_duration=30` na separação (−21% de RAM).
+  * DirectML é inviável com o torch atual (detalhes nas notas da T5.9).
 
 ---
 

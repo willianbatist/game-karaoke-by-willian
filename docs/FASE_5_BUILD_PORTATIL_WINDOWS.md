@@ -603,11 +603,60 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * Build com a correção: 1 min 46 s.
 
 ### `T5.9` — Validação em hardware fraco e pendrive
-* **Status:** `[ ] NÃO INICIADA`
+* **Status:** `[~] EM ANDAMENTO` — ferramenta de medição pronta e medições feitas nesta máquina, inclusive com CPU limitada a 4 threads. Falta a medição real no notebook fraco, a partir do pendrive (a cargo do usuário).
 * **Dependências:** `T5.8`
+* **Arquivos:** `packaging/bench/` (`portable-bench.mjs`, `Medir-desempenho.cmd`; o build copia para `tools\` da pasta portátil), `packaging/build-portable.ps1`, `packaging/portable/LEIA-ME.txt`, `scripts/test-bench.js`
 * **Detalhes de Implementação:** rodar a partir de pendrive num notebook i3 7ª geração / 4 GB / Windows 10. Medir: tempo de abertura até o jogo, RAM durante o jogo (com e sem vídeo), tempo e pico de RAM para preparar uma música de ~4 min, `graph_latency_ms` do mic-monitor. Testar `worker.device: "directml"` se houver GPU dedicada disponível em outro PC.
 * **Critérios de Aceitação:** números registrados nas notas; se preparar música travar a máquina ou passar de ~20 min, abrir task de "perfil leve" (hop maior no pYIN, segmentação na separação) antes de declarar a fase concluída.
-* **Notas de Execução / Handoff:** —
+* **Notas de Execução / Handoff:**
+  * **Ponto de parada:** no notebook, copiar a pasta `Karaoke` para o pendrive. Depois:
+    1. fechar o Karaoke, o Chrome e o Edge;
+    2. dar dois cliques em `tools\Medir-desempenho.cmd`;
+    3. durante os 8 min de amostragem de RAM, jogar uma música **com** vídeo e depois uma **sem** vídeo, anotando os horários;
+    4. trazer o `data\logs\bench-*.json` e registrar aqui.
+
+    Observar também se a máquina "trava" (mouse e janela sem responder) durante o preparo.
+  * **Ferramenta (`tools\portable-bench.mjs`):** roda com o `node.exe` da pasta, sem instalar nada. Mede:
+    * abertura até o servidor e a página responderem, e o 1º `/api/health`;
+    * gravação no disco da pasta (256 MB com `fsync`), para comparar pendrive e SSD;
+    * preparo de uma música nova de 3–5 min: tempo por etapa, pico de RAM do `karaoke-worker.exe` e do ffmpeg, memória livre mínima do sistema;
+    * atraso do retorno do microfone (volume 0);
+    * RAM parado e, opcionalmente, amostras durante o jogo.
+
+    `--affinity <hex>` abre o Karaoke preso a alguns processadores lógicos (os filhos herdam), para simular uma CPU menor. O `node.exe` medido é só o do Karaoke (filtrado pelo caminho). O navegador usa o perfil normal do usuário, então a RAM dele é medida pelo aumento sobre a medida de antes da abertura. Com outras janelas do Chrome abertas, esse número não é confiável.
+  * **Medições nesta máquina** (Ryzen 5 5600 6C/12T, 32 GB, SSD NVMe; música "Gostava Tanto De Você", 4 min 17 s, já aquecida, sem antivírus examinando):
+
+    | | 12 threads | 4 threads (`--affinity F`) |
+    | :--- | ---: | ---: |
+    | Servidor pronto / página | 0,4 s / 0,5 s | 0,5 s / 0,5 s |
+    | 1º `/api/health` (doctor do worker) | 3,0 s | 3,2 s |
+    | Gravação no disco da pasta | 1159 MB/s | 1125 MB/s |
+    | Download | 10 s | 9 s |
+    | Separação (MDX-Net, CPU) | **105 s** | **235 s** |
+    | Pitch + análise + pacote | 9 s | 8 s |
+    | **Preparo total** | **126 s** (0,49× a duração) | **255 s** (0,99×) |
+    | Pico de RAM do worker | 2513 MB | 2507 MB |
+    | Pico de RAM do ffmpeg | 18 MB | 24 MB |
+    | Retorno do microfone (WASAPI `raw-parcial`) | 15,5 ms | 13,9 ms |
+    | RAM parado: `Karaoke.exe` / servidor `node.exe` | 55 MB / — | 55 MB / 68 MB |
+
+    O worker não fica residente: só ocupa RAM durante o preparo. O 1º health num PC novo foi de 40 s na T5.6, com o antivírus examinando o worker.
+  * **Projeção para o i3 7ª geração (2C/4T, 2,3–2,4 GHz):**
+    * **Tempo.** Por thread, ele é ~2,5–3,5× mais lento que estes 4 threads do Zen 3 (clock menor, IPC menor, sem SMT em núcleo próprio, *throttling* de notebook). A separação deve levar **~10–14 min**, e o preparo total de uma música de 4 min, **~11–15 min**. Fica abaixo do limite de 20 min, mas sem folga.
+    * **RAM, o risco principal.** O worker chega a **~2,5 GB** num computador de 4 GB, onde o Windows 10 já usa ~1,5–2 GB e o navegador do jogo algumas centenas de MB. Deve haver paginação para o disco. Se o disco interno do notebook for HD (não SSD), é exatamente o cenário de "travar a máquina". Só a medição real decide. Até lá, a orientação é **não jogar enquanto prepara** e fechar outras janelas.
+  * **De onde vem a RAM da separação** (medido com o modelo `UVR_MDXNET_KARA_2.onnx` direto no venv):
+    * `import torch` + `onnxruntime` + `audio_separator`: ~280 MB;
+    * modelo carregado: ~470 MB;
+    * separar a música inteira: ~2,8 GB (pico do processo, `commit` 4,1 GB).
+
+    Com `Separator(chunk_duration=30)` (blocos de 30 s, já suportado pelo audio-separator 0.49.1), o pico cai para **2,2 GB (−21%, `commit` 3,5 GB)**, com +20% de tempo. Essa é a alavanca pronta para o "perfil leve", se o notebook travar. O resto do pico vem do áudio inteiro em memória antes e depois dos blocos.
+  * **DirectML: inviável com as dependências atuais.**
+    * O audio-separator 0.49.1 só usa DirectML com `use_directml=True` **e** o pacote `torch_directml`.
+    * O `torch_directml` não é compatível com o torch 2.15 do worker.
+    * O `steps/separate.py` não passa `use_directml`.
+
+    Por isso, mesmo com o `onnxruntime` vendo o provider DirectML (o *doctor* reporta "acelerador directml" nesta máquina, que tem uma RX 9060 XT), a separação roda sempre em CPU (`device: cpu` no job). O perfil `cpu` do portátil está correto. Habilitar a GPU exigiria fixar torch/torch_directml compatíveis e reempacotar, o que fica fora do escopo da Fase 5.
+  * **Implicação para a T5.10 (temporários fora do pendrive):** um preparo grava ~200 MB no `workdir` (áudio de origem, WAVs da separação, FLACs finais). A 10 MB/s, uma escrita típica de pendrive, são ~20 s num preparo de 10+ min. A T5.10 só se justifica se o pendrive medido gravar bem abaixo disso (< 5 MB/s).
 
 ### `T5.10` — (Opcional) Temporários de preparo fora do pendrive
 * **Status:** `[ ] NÃO INICIADA`
@@ -635,5 +684,6 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
 | DLL ausente em PC formatado | Runtime VC++ app-local (D7) + teste no Windows Sandbox (T5.8) |
 | Porta ocupada no PC hospedeiro | Porta fixa pouco usada (37800), mensagem clara; alterável em `config.override.json` |
 | Pendrive removido com o jogo aberto | Escritas atômicas já existentes (`atomicJsonStore`); cache validado por manifest na reidratação |
-| Preparo lento em máquina fraca | Cache embutido; medição na T5.9; perfil leve se necessário |
+| Preparo lento em máquina fraca | Cache embutido; medição na T5.9 (projeção i3: ~11–15 min por música de 4 min); perfil leve se necessário |
+| Pico de RAM do worker (~2,5 GB) em PC de 4 GB | Worker só existe durante o preparo; não jogar enquanto prepara; `chunk_duration=30` na separação baixa ~21% (T5.9) |
 | Termos de uso/direitos (README, arquitetura §15) | Uso pessoal; o portátil não é publicado nem hospedado como serviço |
