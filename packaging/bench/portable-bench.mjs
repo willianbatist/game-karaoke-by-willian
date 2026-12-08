@@ -80,15 +80,22 @@ async function isUp() {
 // máquina pode ter outros node rodando. Preenchido depois da abertura.
 let karaokeNodePids = null;
 async function findKaraokeNodePids() {
-  const runtimeNode = path.join(ROOT, "runtime", "node.exe").toLowerCase();
-  const query = `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)" }`;
-  const { stdout } = await execFileP("powershell.exe", ["-NoProfile", "-Command", query], { windowsHide: true });
+  // A comparação de caminho é feita dentro do PowerShell: a saída dele usa a página de código do
+  // console (não UTF-8), e um caminho com acento ("Área de Trabalho") nunca bateria aqui. O
+  // caminho entra por variável de ambiente (Unicode) e só PIDs (ASCII) voltam.
+  const query =
+    "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | " +
+    "Where-Object { $_.ExecutablePath -and $_.ExecutablePath -eq $env:KARAOKE_BENCH_NODE } | " +
+    "ForEach-Object { $_.ProcessId }";
+  const { stdout } = await execFileP("powershell.exe", ["-NoProfile", "-Command", query], {
+    windowsHide: true,
+    env: { ...process.env, KARAOKE_BENCH_NODE: path.join(ROOT, "runtime", "node.exe") },
+  });
   return new Set(
     stdout
       .split(/\r?\n/)
-      .map((l) => l.trim().split("|"))
-      .filter(([pid, exe]) => pid && exe?.toLowerCase() === runtimeNode && Number(pid) !== process.pid)
-      .map(([pid]) => Number(pid))
+      .map((l) => Number(l.trim()))
+      .filter((pid) => pid > 0 && pid !== process.pid)
   );
 }
 

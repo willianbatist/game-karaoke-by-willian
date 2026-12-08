@@ -603,7 +603,7 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * Build com a correção: 1 min 46 s.
 
 ### `T5.9` — Validação em hardware fraco e pendrive
-* **Status:** `[~] EM ANDAMENTO` — ferramenta de medição pronta e medições feitas nesta máquina, inclusive com CPU limitada a 4 threads. Falta a medição real no notebook fraco, a partir do pendrive (a cargo do usuário).
+* **Status:** `[~] EM ANDAMENTO` — medido no notebook alvo (i3-7020U, 4 GB): preparo em 9,4 min, sem travar, então não precisa de perfil leve. Falta rodar a partir do pendrive, com o Karaoke fechado, e medir a abertura e a RAM com e sem vídeo (a cargo do usuário).
 * **Dependências:** `T5.8`
 * **Arquivos:** `packaging/bench/` (`portable-bench.mjs`, `Medir-desempenho.cmd`; o build copia para `tools\` da pasta portátil), `packaging/build-portable.ps1`, `packaging/portable/LEIA-ME.txt`, `scripts/test-bench.js`
 * **Detalhes de Implementação:** rodar a partir de pendrive num notebook i3 7ª geração / 4 GB / Windows 10. Medir: tempo de abertura até o jogo, RAM durante o jogo (com e sem vídeo), tempo e pico de RAM para preparar uma música de ~4 min, `graph_latency_ms` do mic-monitor. Testar `worker.device: "directml"` se houver GPU dedicada disponível em outro PC.
@@ -644,6 +644,31 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
   * **Projeção para o i3 7ª geração (2C/4T, 2,3–2,4 GHz):**
     * **Tempo.** Por thread, ele é ~2,5–3,5× mais lento que estes 4 threads do Zen 3 (clock menor, IPC menor, sem SMT em núcleo próprio, *throttling* de notebook). A separação deve levar **~10–14 min**, e o preparo total de uma música de 4 min, **~11–15 min**. Fica abaixo do limite de 20 min, mas sem folga.
     * **RAM, o risco principal.** O worker chega a **~2,5 GB** num computador de 4 GB, onde o Windows 10 já usa ~1,5–2 GB e o navegador do jogo algumas centenas de MB. Deve haver paginação para o disco. Se o disco interno do notebook for HD (não SSD), é exatamente o cenário de "travar a máquina". Só a medição real decide. Até lá, a orientação é **não jogar enquanto prepara** e fechar outras janelas.
+  * **1ª medição no notebook alvo (2026-12-08).**
+    * **Máquina:** Intel Core i3-7020U (2C/4T, 2,3 GHz, sem turbo), 3,9 GB de RAM, Windows 10 22H2 (19045).
+    * **Onde rodou:** a pasta estava na Área de Trabalho, que fica dentro do OneDrive, e **não no pendrive**. O número de disco é do disco interno.
+
+    | Medida | Notebook | Simulação aqui (4 threads) |
+    | :--- | ---: | ---: |
+    | Gravação na pasta | 116 MB/s | 1125 MB/s |
+    | Download | 12 s | 9 s |
+    | Separação | **508 s** | 235 s |
+    | Pitch + análise + pacote | 40 s | 8 s |
+    | **Preparo total (música de 4 min 17 s)** | **565 s = 9,4 min (2,2× a duração)** | 255 s |
+    | Pico de RAM do worker (working set) | 1655 MB | 2507 MB |
+    | **Memória livre mínima do sistema** | **127 MB** | — |
+    | Retorno do microfone | WASAPI `raw`, período 10 ms, **20,5 ms** | 13,9 ms |
+    | Sem o jogo aberto no navegador: memória livre | ~1,7 GB | — |
+    | Com o jogo aberto no navegador: RAM do navegador / memória livre | ~1,0 GB / ~0,9 GB | — |
+
+    * **Tempo:** 9,4 min, abaixo do limite de 20 min e melhor que a projeção de 11–15 min.
+    * **RAM:** o pico menor que aqui não é economia. O Windows tirou parte do worker da RAM e jogou para o disco, e a memória livre caiu a 127 MB. É pressão de memória real.
+    * **Usabilidade:** segundo o usuário, o notebook **ficou normal** durante o preparo, sem travar. Com 9,4 min e sem travamento, o critério de aceitação **não pede o "perfil leve"**. A alavanca `chunk_duration=30` fica registrada só como reserva.
+    * **Problemas da medição:**
+      * a abertura não foi medida, porque o Karaoke já estava aberto;
+      * o `node.exe` saiu 0 MB por um bug da ferramenta: o caminho com acento ("Área de Trabalho") quebrava a comparação. **Corrigido:** a comparação agora é feita dentro do PowerShell, com o caminho passado por variável de ambiente, e foi testada com uma pasta acentuada;
+      * o navegador com o jogo só ficou aberto ~1 min dos 8 de amostragem, então a comparação "com vídeo × sem vídeo" ainda não foi feita.
+    * **Atenção:** rodar de dentro do OneDrive faz o OneDrive tentar sincronizar `data\` (cache e logs) enquanto o jogo grava. Para a próxima medição, use o pendrive, como pede a task.
   * **De onde vem a RAM da separação** (medido com o modelo `UVR_MDXNET_KARA_2.onnx` direto no venv):
     * `import torch` + `onnxruntime` + `audio_separator`: ~280 MB;
     * modelo carregado: ~470 MB;
@@ -685,5 +710,5 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
 | Porta ocupada no PC hospedeiro | Porta fixa pouco usada (37800), mensagem clara; alterável em `config.override.json` |
 | Pendrive removido com o jogo aberto | Escritas atômicas já existentes (`atomicJsonStore`); cache validado por manifest na reidratação |
 | Preparo lento em máquina fraca | Cache embutido; medição na T5.9 (projeção i3: ~11–15 min por música de 4 min); perfil leve se necessário |
-| Pico de RAM do worker (~2,5 GB) em PC de 4 GB | Worker só existe durante o preparo; não jogar enquanto prepara; `chunk_duration=30` na separação baixa ~21% (T5.9) |
+| Pico de RAM do worker (~2,5 GB) em PC de 4 GB | Medido no i3/4 GB: memória livre chega a ~130 MB, mas a máquina não trava (T5.9). Worker só existe durante o preparo; `chunk_duration=30` na separação baixa ~21% se um dia for preciso |
 | Termos de uso/direitos (README, arquitetura §15) | Uso pessoal; o portátil não é publicado nem hospedado como serviço |
