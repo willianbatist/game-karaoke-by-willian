@@ -14,6 +14,7 @@
     "test:unit": "node --test scripts/test-*.js",
     "test:doctor": "node scripts/doctor.js",
     "build:portable": "build-portable.cmd",
+    "build:portable:alto": "build-portable-alto.cmd",
     "sandbox:wsb": "node scripts/make-sandbox-wsb.js"
   },
   "dependencies": {

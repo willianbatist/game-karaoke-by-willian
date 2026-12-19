@@ -86,7 +86,7 @@ def test_accelerator(profile: str) -> dict[str, Any]:
 
     if profile == "directml":
         if "DmlExecutionProvider" in providers:
-            return {"ok": True, "device": "directml", "detail": ""}
+            return {"ok": True, "device": "directml", "detail": _torch_directml_detail()}
         return {
             "ok": False,
             "device": "cpu",
@@ -127,6 +127,18 @@ def test_accelerator(profile: str) -> dict[str, Any]:
     }
 
 
+def _torch_directml_detail() -> str:
+    """GPU vista pelo torch-directml (modelos Roformer do perfil alto). Só informativo."""
+    try:
+        import torch_directml
+
+        if torch_directml.is_available() and torch_directml.device_count() > 0:
+            return f"torch-directml: {torch_directml.device_name(0).rstrip(chr(0))}"
+        return "torch-directml sem GPU compatível: Roformer usa o modelo de reserva"
+    except Exception:
+        return "torch-directml ausente: só modelos ONNX na GPU"
+
+
 def resolve_execution_device(requested_device: str, installed_profile: str) -> str:
     """Resolve o dispositivo efetivo ('auto' usa o perfil instalado se estiver funcional)."""
     target = installed_profile if requested_device == "auto" else requested_device
@@ -160,11 +172,14 @@ def check_binary_version(
 
 
 def check_models() -> list[dict[str, Any]]:
-    """Verifica se o modelo de separação configurado em config/default.json está baixado."""
+    """Verifica se o modelo de separação configurado está baixado: config/default.json e, por
+    cima, <pasta de dados>/config.override.json (o perfil alto troca o modelo por lá)."""
     model_name = "UVR_MDXNET_KARA_2.onnx"
-    if DEFAULT_CONFIG_FILE.exists():
+    for cfg_file in (DEFAULT_CONFIG_FILE, paths.data_dir() / "config.override.json"):
+        if not cfg_file.exists():
+            continue
         try:
-            cfg = json.loads(DEFAULT_CONFIG_FILE.read_text(encoding="utf-8"))
+            cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
             configured = cfg.get("worker", {}).get("separation_model")
             if isinstance(configured, str) and configured and not configured.startswith("<"):
                 model_name = configured

@@ -708,6 +708,66 @@ O clone do WSL pode continuar existindo para testar o comportamento Linux (`git 
     * aviso para não deixar a pasta no OneDrive, como aconteceu na medição do notebook.
   * **CONTRACTS:** §12 passa a citar a versão portátil como exceção ao "sem empacotamento". O novo §14 resume as regras da versão portátil que valem para todo o código. O protocolo do `mic-monitor` já estava no §13 (T5.5).
 
+### `T5.12` — Perfil de alto desempenho (Roformer na GPU)
+* **Status:** `[x] FINALIZADA`
+* **Dependências:** `T5.7`, `T5.9`
+* **Arquivos:**
+  * build: `build-portable-alto.cmd`, `package.json` (`build:portable:alto`), `packaging/build-portable.ps1` (`-Perfil`), `packaging/worker/build-worker.ps1` (`-Perfil`), `packaging/worker/karaoke-worker.spec`;
+  * dependências e configuração: `worker/setup/requirements-win-portable-alto.txt`, `packaging/portable/config.override.alto.json`;
+  * worker: `worker/karaoke_worker/steps/separate.py`, `worker/karaoke_worker/util/hardware.py`;
+  * testes: `scripts/test-build-alto.js`.
+* **Regra principal:** o perfil padrão não muda. Continuam iguais o `build-portable.cmd`, o `dist\Karaoke\`, o override com `device: "cpu"`, o worker com `onnxruntime` de CPU e torch 2.15, e o KARA2 com os mesmos parâmetros. No worker, o caminho novo só é usado quando o dispositivo é `directml`.
+* **Detalhes de Implementação:**
+  * **Build:** `build-portable-alto.cmd` (ou `-Perfil alto`) gera `dist\Karaoke-Alto\` e `Karaoke-portable-<versão>-alto.zip`. Venv, worker e cache do PyInstaller são próprios (`venv-win-alto`, `worker-dist-alto`, `pyi-work-alto`), então os dois perfis nunca se misturam.
+  * **Dependências:** as do padrão, trocando só os pacotes de GPU:
+    * `onnxruntime` → `onnxruntime-directml` 1.24.4;
+    * `torch` 2.15 → 2.4.1 + `torch-directml` 0.2.5, que exige esse torch;
+    * `torchvision` 0.19.1.
+  * **Modelos:** KARA2 e mais o `mel_band_roformer_karaoke_gabox.ckpt` (871 MB) com seu `.yaml`, além do `download_checks.json`, para o primeiro preparo não depender do catálogo online. O build baixa o Roformer para `worker/models` se faltar.
+  * **Override do alto:** `device: "directml"`, `separation_model: mel_band_roformer_karaoke_gabox.ckpt` e `step_timeout_seconds: 1800` (folga para GPUs mais lentas).
+  * **Worker (`separate.py`):**
+    * Roformer com `overlap: 2`: ~3× mais rápido que o padrão do modelo, com resultado praticamente igual de ouvido (escolha do usuário).
+    * O audio-separator manda MDXC/Roformer para a CPU no DirectML por precaução de memória. O worker liga `AUDIO_SEPARATOR_FORCE_DML_MDXC=1`, porque com 16 GB de vídeo a música inteira roda sem problema.
+    * **Volta automática:** Roformer na GPU → KARA2 na GPU → KARA2 na CPU. O Roformer nunca cai para a CPU, onde levaria ~40 min por música. A troca aparece na mensagem de progresso, e o manifest registra o modelo e o dispositivo que de fato geraram a música.
+  * **Doctor:** com o perfil `directml`, o detalhe do teste mostra a GPU vista pelo `torch-directml`. A checagem de modelos passa a considerar o `config.override.json`.
+  * **Cache compatível nos dois sentidos:** o backend só valida o formato e os arquivos (`cacheManager.isSongReady`), não o modelo. Músicas preparadas no alto tocam no padrão, inclusive no notebook.
+* **Critérios de Aceitação:**
+  * o perfil padrão sai idêntico: mesmo override, mesmo `accelerator_profile` (`cpu`), mesmo tamanho e selftest ok;
+  * o alto prepara com o Roformer na GPU em menos da metade do tempo da CPU;
+  * a volta automática funciona;
+  * as músicas do alto são aceitas pelo cache do padrão.
+* **Notas de Execução / Handoff:**
+  * **Medições na RX 9060 XT 16 GB** (Ryzen 5 5600, 32 GB), antes de implementar, em ambiente isolado:
+
+    | | Separação | Observação |
+    | :--- | ---: | :--- |
+    | KARA2 na CPU (perfil padrão), música de 4 min 27 s | 91,4 s | pico de RAM 2,8 GB |
+    | KARA2 no DirectML, mesma música | 15,4 s | 1,3 GB; ~100 dB de diferença (idêntico) |
+    | Roformer na CPU, 60 s de música | 623 s | ~40 min por música: inviável |
+    | Roformer no DirectML, overlap padrão do modelo, htc1z4Uv0HA (3 min 19 s) | 422 s | −75% contra a CPU; igual à CPU (~100 dB) |
+    | Roformer no DirectML, overlap 2, trecho de 30 s | 16 s | ~33 dB de diferença contra o overlap padrão |
+
+    Pelas métricas do catálogo, o Roformer supera o KARA2: na voz, SDR 8,7 contra 5,4 dB e SIR 28,4 contra 19,1 dB; no instrumental, 16,4 contra 14,8 dB. O usuário confirmou a diferença de ouvido.
+  * **Medição final, pelo app completo** (`dist\Karaoke-Alto`, `tools\Medir-desempenho`), htc1z4Uv0HA (3 min 20 s, separação difícil):
+    * download 13 s;
+    * **separação 124 s**;
+    * pitch 11 s, pacote 3 s;
+    * **total 153 s**;
+    * manifest com `separation_model: mel_band_roformer_karaoke_gabox.ckpt` e `device_used: directml`;
+    * pico de RAM do worker 2,2 GB.
+
+    Projeção para uma música de 4 min: **~3 min**. Para comparar, o padrão de hoje leva ~2 min com o KARA2.
+  * **Volta automática testada** pela CLI do worker, com o `torch-directml` fora do caminho: "A GPU não conseguiu usar mel_band_roformer…: tentando UVR_MDXNET_KARA_2.onnx na GPU", e o manifest registrou KARA2/`cpu`.
+  * **Builds:**
+    * padrão: 4 min 13 s, 1773 MB (igual ao anterior), `accelerator_profile` `cpu`, selftest ok;
+    * alto: 4 min 53 s no 1º build, **2583 MB**; DLLs ok (295 binários) e selftest ok.
+  * **Limitações:**
+    * o `torch-directml` está parado no torch 2.4.1 desde 2024;
+    * a GPU no Roformer é forçada (opção experimental do audio-separator). Numa placa com pouca memória de vídeo, o Roformer pode falhar, e aí entra a volta automática;
+    * DirectML exige DirectX 12;
+    * o PyTorch com ROCm para Windows (nativo na RX 9000) não foi testado. Pode ser mais rápido.
+  * **Não muda:** o pitch continua pYIN na CPU (11 s). Trocar por RMVPE ou CREPE seria outra melhoria do perfil alto.
+
 ---
 
 ## 9. Riscos Conhecidos

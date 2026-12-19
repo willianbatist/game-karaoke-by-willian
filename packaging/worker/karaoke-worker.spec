@@ -45,6 +45,15 @@ TORCHVISION_DIR = importlib.util.find_spec("torchvision").submodule_search_locat
 binaries += [(path, "torchvision") for path in glob.glob(os.path.join(TORCHVISION_DIR, "*.pyd"))]
 binaries += collect_dynamic_libs("torchvision")
 
+# Perfil alto (T5.12): torch_directml carrega DirectML.dll e o backend da GPU por caminho.
+# No perfil padrão o pacote nem está instalado, e nada muda.
+if os.environ.get("KARAOKE_WORKER_PROFILE") == "alto":
+    for package in ("torch_directml",):
+        pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
+        datas += pkg_datas
+        binaries += pkg_binaries
+        hiddenimports += pkg_hidden
+
 # librosa usa lazy_loader (submódulos e arquivos .pyi/dados resolvidos em tempo de execução)
 hiddenimports += collect_submodules("librosa")
 datas += collect_data_files("librosa", include_py_files=False)

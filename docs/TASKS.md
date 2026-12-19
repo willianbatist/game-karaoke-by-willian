@@ -20,12 +20,13 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
   * `T5.8`: pronta para rodar no Windows Sandbox.
   * `T5.9`: 1ª medição no notebook alvo (i3-7020U, 4 GB), rodando do disco interno, não do pendrive. Música de 4 min pronta em **9,4 min**, sem travar (memória livre mínima de 127 MB); **perfil leve não é necessário**. Falta: rodar do pendrive, com o Karaoke fechado, para medir a abertura e a RAM com e sem vídeo (a ferramenta `tools\Medir-desempenho.cmd` já foi corrigida para caminhos com acento).
   * Ponto de parada nas notas de cada task.
+  * `T5.12` `[x]`: perfil de alto desempenho (`build-portable-alto.cmd` → `dist\Karaoke-Alto`). Roformer de karaokê na GPU (DirectML), com overlap 2 e volta automática para o KARA2. Música difícil de 3 min 20 s pronta em 153 s. O perfil padrão não mudou.
 * **Próxima Task Recomendada:** rodar a T5.8 no Sandbox e terminar a T5.9 no notebook a partir do pendrive. A `T5.11` (documentação) está concluída. A `T5.10` só entra se o pendrive medido gravar a menos de ~5 MB/s.
-* **Última Atualização / Agente:** 2026-12-08, Claude (T5.5–T5.9, T5.11)
+* **Última Atualização / Agente:** 2026-12-19, Claude (T5.5–T5.9, T5.11, T5.12)
 * **Bloqueios / Alertas de Contexto:**
   * O Windows Sandbox não está ativado na máquina de desenvolvimento. Ativar exige administrador e reinício, a cargo do usuário.
   * O clique em "Sair" na bandeja (T5.6) ainda precisa de conferência manual.
-  * DirectML é inviável com o torch atual (detalhes nas notas da T5.9).
+  * DirectML no perfil padrão continua fora: é o perfil alto (T5.12) que usa a GPU, com dependências próprias (torch 2.4.1 + torch-directml).
 
 ---
 
@@ -122,3 +123,4 @@ Em conflito: arquitetura > `CONTRACTS.md` > este plano.
 | `T5.9` | Validação em hardware fraco e pendrive | `T5.8` |
 | `T5.10` | (Opcional) Temporários de preparo fora do pendrive | `T5.9` |
 | `T5.11` | Documentação (README, LEIA-ME do portátil, CONTRACTS) | `T5.7` |
+| `T5.12` | Perfil de alto desempenho (Roformer na GPU, `build-portable-alto.cmd`) | `T5.7`, `T5.9` |

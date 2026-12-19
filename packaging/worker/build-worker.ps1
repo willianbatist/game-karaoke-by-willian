@@ -8,7 +8,11 @@
   2. Garante pip >= 24.2 (usa os certificados do Windows; necessário com antivírus que
      inspeciona HTTPS, ex.: Kaspersky). Nunca desliga a verificação TLS.
   3. Instala as dependências fixadas + PyInstaller e executa packaging\worker\karaoke-worker.spec.
-  4. Grava accelerator_profile.json (perfil cpu) na pasta gerada.
+  4. Grava accelerator_profile.json na pasta gerada (cpu no padrão, directml no alto).
+
+  -Perfil alto (T5.12): venv, dependências e saída próprios (venv-win-alto,
+  requirements-win-portable-alto.txt, worker-dist-alto), com onnxruntime-directml e
+  torch-directml. O perfil padrão não é tocado.
 
   Chamado pelo build-portable.ps1 (T5.7); também pode ser rodado sozinho.
 
@@ -18,18 +22,24 @@
 [CmdletBinding()]
 param(
   [string]$OutDir,
-  [switch]$Clean
+  [switch]$Clean,
+  [ValidateSet('padrao', 'alto')][string]$Perfil = 'padrao'
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $BuildDir = Join-Path $RepoDir 'packaging\build'
-$VenvDir = Join-Path $BuildDir 'venv-win'
+$Alto = $Perfil -eq 'alto'
+$Suffix = if ($Alto) { '-alto' } else { '' }
+$VenvDir = Join-Path $BuildDir "venv-win$Suffix"
 $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
-$Requirements = Join-Path $RepoDir 'worker\setup\requirements-win-portable.txt'
+$Requirements = Join-Path $RepoDir "worker\setup\requirements-win-portable$Suffix.txt"
 $SpecFile = Join-Path $PSScriptRoot 'karaoke-worker.spec'
 $PyInstallerVersion = '6.22.3'
-if (-not $OutDir) { $OutDir = Join-Path $BuildDir 'worker-dist' }
+$AcceleratorProfile = if ($Alto) { 'directml' } else { 'cpu' }
+if (-not $OutDir) { $OutDir = Join-Path $BuildDir "worker-dist$Suffix" }
+# O .spec lê esta variável para coletar o torch_directml (só no perfil alto)
+$env:KARAOKE_WORKER_PROFILE = $Perfil
 
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 
@@ -97,14 +107,14 @@ if ($needsInstall) {
 
 # --- 4. PyInstaller ------------------------------------------------------------------
 Write-Step 'Gerando karaoke-worker.exe (PyInstaller onedir)'
-$workPath = Join-Path $BuildDir 'pyi-work'
+$workPath = Join-Path $BuildDir "pyi-work$Suffix"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Invoke-Checked $VenvPython @('-m', 'PyInstaller', '--noconfirm', '--clean', '--log-level', 'WARN',
   '--distpath', $OutDir, '--workpath', $workPath, $SpecFile)
 
 $workerOut = Join-Path $OutDir 'karaoke-worker'
-$profile = [ordered]@{ profile = 'cpu'; frozen = $true; built_at = (Get-Date).ToUniversalTime().ToString('o') }
-[IO.File]::WriteAllText((Join-Path $workerOut 'accelerator_profile.json'), ($profile | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+$profileJson = [ordered]@{ profile = $AcceleratorProfile; frozen = $true; built_at = (Get-Date).ToUniversalTime().ToString('o') }
+[IO.File]::WriteAllText((Join-Path $workerOut 'accelerator_profile.json'), ($profileJson | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
 $sizeMb = [math]::Round(((Get-ChildItem $workerOut -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
 Write-Host "`nWorker gerado em: $workerOut ($sizeMb MB)" -ForegroundColor Green

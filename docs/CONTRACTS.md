@@ -450,3 +450,6 @@ O contrato de ambiente (`KARAOKE_*`) fica em `FASE_5_BUILD_PORTATIL_WINDOWS.md` 
   * Job Object com `KILL_ON_JOB_CLOSE`;
   * `KARAOKE_STDIN_LIFELINE=1`: fechar o `stdin` do backend encerra o servidor de forma limpa;
   * a prontidão é detectada consultando `GET /api/config`.
+* **Perfil de alto desempenho (T5.12):** `build-portable-alto.cmd` gera um portátil com worker próprio (DirectML). O contrato não muda: o override do alto só troca `worker.device` para `directml` e `worker.separation_model` para o Roformer.
+  * No manifest, `pipeline.separation_model` e `pipeline.device_used` registram o que de fato gerou a música. Pode ser o modelo de reserva (`UVR_MDXNET_KARA_2.onnx`) e `cpu`, se a GPU falhar.
+  * O cache não confere o modelo: músicas de qualquer perfil tocam em qualquer perfil.

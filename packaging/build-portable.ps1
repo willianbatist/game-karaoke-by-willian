@@ -22,9 +22,14 @@
 
   dist\Karaoke\ é recriada a cada build: não jogue a partir dela (copie para o pendrive).
 
+  -Perfil alto (T5.12): versão de alto desempenho em dist\Karaoke-Alto\, com worker próprio
+  (onnxruntime-directml + torch-directml) e o modelo Roformer de karaokê na GPU, com volta
+  automática para o modelo padrão. O perfil padrão (dist\Karaoke\) não muda.
+
 .EXAMPLE
   .\build-portable.cmd
   powershell -File packaging\build-portable.ps1 -IncludeCache -IncludeData -Zip
+  powershell -File packaging\build-portable.ps1 -IncludeCache -IncludeData -Zip -Perfil alto
 #>
 [CmdletBinding()]
 param(
@@ -35,7 +40,9 @@ param(
   [switch]$Zip,
   [switch]$Clean,
   [switch]$SkipSelfTest,
-  [switch]$RebuildWorker
+  [switch]$RebuildWorker,
+  [ValidateSet('padrao', 'alto')]
+  [string]$Perfil = 'padrao'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +50,15 @@ $ProgressPreference = 'SilentlyContinue'
 $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $BuildDir = Join-Path $RepoDir 'packaging\build'
 $DistDir = Join-Path $RepoDir 'dist'
-$OutRoot = Join-Path $DistDir 'Karaoke'
+$Alto = $Perfil -eq 'alto'
+if ($Alto -and $Variant -eq 'player') { throw '-Perfil alto só faz sentido com a variante full (a player não prepara músicas).' }
+$ProfileSuffix = if ($Alto) { '-alto' } else { '' }
+$OutRoot = Join-Path $DistDir $(if ($Alto) { 'Karaoke-Alto' } else { 'Karaoke' })
+$BuildVenvPython = Join-Path $BuildDir "venv-win$ProfileSuffix\Scripts\python.exe"
+$WorkerRequirements = Join-Path $RepoDir "worker\setup\requirements-win-portable$ProfileSuffix.txt"
+# Modelo extra do perfil alto (arquivos baixados pelo audio-separator: pesos + configuração)
+$AltoModel = 'mel_band_roformer_karaoke_gabox.ckpt'
+$AltoModelFiles = @($AltoModel, 'config_mel_band_roformer_karaoke_gabox.yaml')
 $TemplatesDir = Join-Path $PSScriptRoot 'portable'
 $Utf8NoBom = New-Object Text.UTF8Encoding $false
 $Utf8Bom = New-Object Text.UTF8Encoding $true
@@ -87,7 +102,7 @@ function Write-Json([string]$Path, $Object) {
 function Get-WorkerSourceHash {
   $files = @(
     Get-ChildItem (Join-Path $RepoDir 'worker\karaoke_worker') -Recurse -File -Include *.py, *.json
-    Get-Item (Join-Path $RepoDir 'worker\setup\requirements-win-portable.txt')
+    Get-Item $WorkerRequirements
     Get-ChildItem (Join-Path $RepoDir 'packaging\worker') -File
   ) | Sort-Object FullName
   $sb = New-Object Text.StringBuilder
@@ -156,7 +171,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
   $commit = (& git -C $RepoDir rev-parse --short HEAD).Trim()
   $dirty = [bool](& git -C $RepoDir status --porcelain --untracked-files=no)
 }
-Write-Step "Karaokê $version ($commit$(if ($dirty) { ', com alterações não commitadas' })) — variante $Variant"
+Write-Step "Karaokê $version ($commit$(if ($dirty) { ', com alterações não commitadas' })) — variante $Variant, perfil $Perfil"
 
 if ($Clean) {
   Write-Step 'Limpando dist\ e packaging\build\'
@@ -170,7 +185,7 @@ $depsOut = Join-Path $BuildDir 'deps'
 & (Join-Path $PSScriptRoot 'lib\Get-Dependencies.ps1') -OutDir $depsOut
 
 # --- 4. Worker congelado ------------------------------------------------------------
-$workerDist = Join-Path $BuildDir 'worker-dist'
+$workerDist = Join-Path $BuildDir "worker-dist$ProfileSuffix"
 $workerBuilt = Join-Path $workerDist 'karaoke-worker'
 if ($Variant -eq 'full') {
   $sourceHash = Get-WorkerSourceHash
@@ -180,7 +195,7 @@ if ($Variant -eq 'full') {
   if ($upToDate -and -not $RebuildWorker) {
     Write-Step 'Worker congelado já está atualizado (código, .spec e requisitos iguais): reaproveitando'
   } else {
-    & (Join-Path $PSScriptRoot 'worker\build-worker.ps1') -OutDir $workerDist
+    & (Join-Path $PSScriptRoot 'worker\build-worker.ps1') -OutDir $workerDist -Perfil $Perfil
     [IO.File]::WriteAllText($stampFile, $sourceHash, $Utf8NoBom)
   }
 }
@@ -191,10 +206,15 @@ if (-not $modelName) { $modelName = 'UVR_MDXNET_KARA_2.onnx' }
 $modelsDir = Join-Path $RepoDir 'worker\models'
 if ($Variant -eq 'full' -and -not (Test-Path (Join-Path $modelsDir $modelName))) {
   Write-Step "Baixando o modelo $modelName (audio-separator do venv de build)"
-  $buildPython = Join-Path $BuildDir 'venv-win\Scripts\python.exe'
   New-Item -ItemType Directory -Force $modelsDir | Out-Null
   $code = "from audio_separator.separator import Separator; s = Separator(model_file_dir=r'$modelsDir'); s.load_model(model_filename='$modelName')"
-  Invoke-Checked $buildPython @('-c', $code)
+  Invoke-Checked $BuildVenvPython @('-c', $code)
+}
+if ($Alto -and ($AltoModelFiles | Where-Object { -not (Test-Path (Join-Path $modelsDir $_)) })) {
+  Write-Step "Baixando o modelo do perfil alto $AltoModel (~900 MB, audio-separator do venv de build)"
+  New-Item -ItemType Directory -Force $modelsDir | Out-Null
+  $code = "from audio_separator.separator import Separator; s = Separator(model_file_dir=r'$modelsDir'); s.download_model_files('$AltoModel')"
+  Invoke-Checked $BuildVenvPython @('-c', $code)
 }
 
 # --- 6. Karaoke.exe -------------------------------------------------------------------
@@ -233,7 +253,10 @@ if ($Variant -eq 'full') {
   Copy-Tree (Join-Path $depsOut 'worker') $workerOut
   $modelsOut = Join-Path $workerOut 'models'
   New-Item -ItemType Directory -Force $modelsOut | Out-Null
-  foreach ($f in @($modelName, 'mdx_model_data.json', 'vr_model_data.json')) {
+  $modelFiles = @($modelName, 'mdx_model_data.json', 'vr_model_data.json')
+  # Alto: Roformer + o catálogo do audio-separator (sem ele, o 1º preparo o baixa da internet)
+  if ($Alto) { $modelFiles += $AltoModelFiles + @('download_checks.json') }
+  foreach ($f in $modelFiles) {
     $src = Join-Path $modelsDir $f
     if (-not (Test-Path $src)) { throw "Modelo/arquivo de dados ausente: $src" }
     Copy-Item $src $modelsOut
@@ -245,7 +268,11 @@ Write-Step 'Montando data\'
 $dataOut = Join-Path $OutRoot 'data'
 $cacheOut = Join-Path $dataOut 'cache'
 New-Item -ItemType Directory -Force $cacheOut | Out-Null
-Copy-Item (Join-Path $TemplatesDir 'config.override.json') $dataOut
+if ($Alto) {
+  Copy-Item (Join-Path $TemplatesDir 'config.override.alto.json') (Join-Path $dataOut 'config.override.json')
+} else {
+  Copy-Item (Join-Path $TemplatesDir 'config.override.json') $dataOut
+}
 
 $songs = @()
 if ($IncludeCache) {
@@ -277,7 +304,8 @@ if ($IncludeData) {
 [IO.File]::WriteAllText((Join-Path $OutRoot 'portable.flag'), "Presença deste arquivo = modo portátil (dados em .\data).`r`n", $Utf8NoBom)
 
 $readme = Get-Content (Join-Path $TemplatesDir 'LEIA-ME.txt') -Raw -Encoding UTF8
-$readme = $readme.Replace('{{VERSION}}', $version).Replace('{{VARIANT}}', $(if ($Variant -eq 'full') { 'completa' } else { 'somente tocar (sem preparo de músicas novas)' }))
+$variantLabel = if ($Variant -eq 'player') { 'somente tocar (sem preparo de músicas novas)' } elseif ($Alto) { 'completa, alto desempenho com placa de vídeo' } else { 'completa' }
+$readme = $readme.Replace('{{VERSION}}', $version).Replace('{{VARIANT}}', $variantLabel)
 $readme = ($readme -replace "`r?`n", "`r`n")
 [IO.File]::WriteAllText((Join-Path $OutRoot 'LEIA-ME.txt'), $readme, $Utf8Bom)
 
@@ -293,13 +321,13 @@ $versionInfo = [ordered]@{
   dependencies = $depsManifest.dependencies
   songs = $songs.Count
 }
+if ($Alto) { $versionInfo['profile'] = 'alto' }
 Write-Json (Join-Path $OutRoot 'version.json') $versionInfo
 
 # --- 9b. DLLs: nada do runtime VC++ pode depender do que está instalado nesta máquina ---
-$buildPython = Join-Path $BuildDir 'venv-win\Scripts\python.exe'
-if (Test-Path $buildPython) {
+if (Test-Path $BuildVenvPython) {
   Write-Step 'Conferindo importações de DLLs (o que faltaria num Windows recém-formatado)'
-  Invoke-Checked $buildPython @('-X', 'utf8', (Join-Path $PSScriptRoot 'sandbox\check_dll_imports.py'), $OutRoot)
+  Invoke-Checked $BuildVenvPython @('-X', 'utf8', (Join-Path $PSScriptRoot 'sandbox\check_dll_imports.py'), $OutRoot)
 } else {
   Write-Info 'venv de build ausente (variante player sem worker): checagem de DLLs pulada'
 }
@@ -324,7 +352,7 @@ if (-not $SkipSelfTest) {
 # --- 11. Zip --------------------------------------------------------------------------
 $sizeMb = Get-FolderSizeMb $OutRoot
 if ($Zip) {
-  $suffix = $(if ($Variant -eq 'player') { '-player' } else { '' })
+  $suffix = $(if ($Variant -eq 'player') { '-player' } else { $ProfileSuffix })
   $zipPath = Join-Path $DistDir "Karaoke-portable-$version$suffix.zip"
   Write-Step "Compactando $zipPath"
   New-PortableZip $OutRoot $zipPath

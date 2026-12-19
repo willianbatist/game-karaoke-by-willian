@@ -1,0 +1,10 @@
+{
+  "server": { "port": 37800 },
+  "cache": { "auto_cleanup": false, "max_size_gb": 50 },
+  "worker": {
+    "device": "directml",
+    "separation_model": "mel_band_roformer_karaoke_gabox.ckpt",
+    "step_timeout_seconds": 1800
+  },
+  "launcher": { "app_window": true }
+}

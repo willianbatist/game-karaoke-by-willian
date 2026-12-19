@@ -52,6 +52,20 @@ O primeiro build leva ~5 min. Depois, o worker só é refeito se o código dele 
 | `-RebuildWorker` | Refaz o worker congelado mesmo sem mudanças |
 | `-SkipSelfTest` | Pula o `Karaoke.exe --selftest` final |
 
+#### Perfil de alto desempenho (placa de vídeo)
+
+```powershell
+.\build-portable-alto.cmd
+```
+
+Gera `dist\Karaoke-Alto\` (~2,6 GB) e `Karaoke-portable-<versão>-alto.zip`. O perfil padrão não muda.
+
+* Prepara as músicas com o modelo **Roformer de karaokê**, que separa a voz bem melhor que o padrão, rodando na **placa de vídeo** via DirectML (DirectX 12).
+* Se a GPU não der conta, o worker volta sozinho para o modelo padrão, primeiro na GPU e depois na CPU.
+* Numa RX 9060 XT, uma música de 4 min fica pronta em ~3 min.
+* O cache é compatível nos dois sentidos: o que for preparado no alto toca no perfil padrão.
+* Detalhes e medições: T5.12 em [`docs/FASE_5_BUILD_PORTATIL_WINDOWS.md`](docs/FASE_5_BUILD_PORTATIL_WINDOWS.md).
+
 Para rodar o script direto: `powershell -NoProfile -File packaging\build-portable.ps1 -IncludeCache -IncludeData -Zip`. Isso exige a política de execução `RemoteSigned`; o `.cmd` já resolve isso sozinho.
 
 ### Validar
